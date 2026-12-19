@@ -1,6 +1,8 @@
 # Tringflow on OmniDimension — Context
 
-> Living summary for Gemini Pro & development. Keep updated after each milestone.
+> Living engineering record for Tringflow. Update this file alongside every development change and commit.
+
+**Author:** [@mk-ctrl](https://github.com/mk-ctrl)
 
 ## 1. Goal & Architecture
 - **Tringflow** is a white-label voice-AI platform; **OmniDimension** runs the voice infrastructure in the background via a single parent (reseller) API key.
@@ -12,7 +14,7 @@
 - **Backend:** `fastify` (v5), `pg` + `@electric-sql/pglite` (local/test Postgres), `zod`
 - **Frontend (planned):** `react` (19), `react-router`, `@tanstack/react-query`, `tailwindcss` (v4), `vite`
 - **Testing:** `vitest`
-- **OmniDimension:** `@omnidim-ai/client` (wrapped behind our own `OmniDimensionClient` adapter)
+- **OmniDimension:** HTTP requests using `fetch`, wrapped behind our own `OmniDimensionClient` adapter with a mock implementation for local development and testing.
 
 ## 3. Folder Structure
 ```
@@ -45,3 +47,31 @@ R2/
 - **Phase 1 (Base):** Scaffolding project config, DB schema, `OmniDimensionClient` adapter (with mock mode for running without a live master key), and Stage 1/3 core routes.
 - **Provisioning reliability:** Extracted child provisioning into a reusable operation. Signup creates the organization, owner, and a PostgreSQL `provisioning_jobs` row in a single transaction. Successful provisioning activates the organization and completes the queued job atomically; failed attempts leave the job pending. Signup still attempts provisioning synchronously until the background worker is introduced.
 - **Next:** Connect frontend (`web/`), background job queue for `users/add` retries, payment webhooks (Razorpay/Stripe), and Phase 2 (Agents & test calls).
+
+## 5. Engineering Documentation Practice
+
+- Every code, schema, test, dependency, configuration, or architecture change must include a corresponding update to `CONTEXT.md` in the same commit.
+- Keep the current architecture, implementation status, and next steps accurate.
+- Add a dated changelog entry describing the change, the reasoning behind significant decisions, verification performed, and any remaining work.
+- Attribute each changelog entry to `@mk-ctrl`.
+- Record important design trade-offs and engineering concepts so the reasoning remains available to future contributors and for interview preparation.
+
+## 6. Changelog
+
+### 2026-12-19 — Establish project documentation convention
+
+**Author:** @mk-ctrl
+
+- Established `CONTEXT.md` as the required living engineering record for all future commits.
+- Updated the OmniDimension integration description to reflect the current HTTP and mock adapters.
+
+### 2026-12-19 — Initial backend and durable provisioning queue (`10944f6`)
+
+**Author:** @mk-ctrl
+
+- Established the Fastify backend, PostgreSQL schema, OmniDimension adapter, organization signup, and billing endpoints.
+- Extracted provisioning into a reusable operation and introduced the `provisioning_jobs` table.
+- Enclosed organization, owner, and provisioning job creation in one database transaction to prevent partial signup records.
+- Chose PostgreSQL for the job queue because enqueueing can be committed atomically with signup. Redis and BullMQ remain options as workload and queue requirements grow.
+- Verified TypeScript compilation and both integration tests, including rollback after a duplicate signup and retention of pending jobs after provider failure.
+- Remaining work includes background job claiming, lease expiration and renewal, retry scheduling, and remote account reconciliation. Provisioning currently executes synchronously during signup.
