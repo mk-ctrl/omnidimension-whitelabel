@@ -1,0 +1,34 @@
+import Fastify from 'fastify';
+import { loadConfig, type AppConfig } from './config.js';
+import { createDbClient, type DbClient } from './db/client.js';
+import { createOmniDimensionClient, type OmniDimensionClient } from './omnidimension/index.js';
+import { registerBillingRoutes } from './routes/billing.js';
+import { registerHealthRoutes } from './routes/health.js';
+import { registerOrgRoutes } from './routes/orgs.js';
+
+export async function buildApp(overrides?: {
+  config?: AppConfig;
+  db?: DbClient;
+  omni?: OmniDimensionClient;
+}) {
+  const config = overrides?.config ?? loadConfig();
+  const db = overrides?.db ?? (await createDbClient(config.DATABASE_URL));
+  const omni = overrides?.omni ?? createOmniDimensionClient(config);
+
+  const app = Fastify({ logger: config.NODE_ENV !== 'test' });
+
+  registerHealthRoutes(app);
+  registerOrgRoutes(app, { db, omni, config });
+  registerBillingRoutes(app, { db, omni, config });
+
+  app.addHook('onClose', async () => {
+    await db.close();
+  });
+
+  return { app, db, omni, config };
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const { app, config } = await buildApp();
+  await app.listen({ port: config.PORT, host: '0.0.0.0' });
+}
