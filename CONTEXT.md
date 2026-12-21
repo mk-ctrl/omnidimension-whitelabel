@@ -157,3 +157,11 @@ R2/
 - The length comes from the provider, not the browser.
 - Verified with `npm test`, `npm run typecheck`, and one live 6-second call that reduced the balance from 10 to 9.9 minutes.
 - Limitations: usage is read only while a page is open, a call can run past the remaining balance (which stops at 0), and sessions are checked for one day. Production needs a post-call webhook or a background job.
+
+### 2026-12-21 — Merge plan and MVP preview for the unified platform
+
+**Author:** @mk-ctrl
+
+- Added `docs/MERGE_PLAN.md`: how reselling moves into `tringflow/unified_platform`, in phases.
+- Added `docs/mvp-preview.html`: a clickable mockup of the planned screens with sample data. Open it directly in a browser.
+- Based on reading the unified platform's main branch; nothing was changed or run there.
