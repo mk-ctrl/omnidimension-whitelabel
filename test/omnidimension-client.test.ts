@@ -90,3 +90,16 @@ describe('Signup', () => {
     }
   });
 });
+
+describe('Demo page', () => {
+  it('is served in mock mode and hidden in production', async () => {
+    for (const [NODE_ENV, expected] of [['test', 200], ['production', 404]] as const) {
+      const { app } = await buildApp({ config: loadConfig({ NODE_ENV, OMNIDIMENSION_MOCK: 'true' }) });
+      try {
+        expect((await app.inject({ method: 'GET', url: '/' })).statusCode).toBe(expected);
+      } finally {
+        await app.close();
+      }
+    }
+  });
+});

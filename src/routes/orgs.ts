@@ -29,7 +29,7 @@ export function registerOrgRoutes(
     const orgId = `org_${randomUUID().slice(0, 12)}`;
     const userId = `usr_${randomUUID().slice(0, 12)}`;
 
-    await deps.db.transaction(async (tx) => {
+    const saved = deps.db.transaction(async (tx) => {
       await tx.query(
         `INSERT INTO organizations (id, name, country, currency, status, sell_rate, minutes_balance)
          VALUES ($1, $2, $3, $4, 'provisioning', $5, $6)`,
@@ -43,6 +43,14 @@ export function registerOrgRoutes(
 
       await tx.query('INSERT INTO provisioning_jobs (org_id) VALUES ($1)', [orgId]);
     });
+
+    try {
+      await saved;
+    } catch (err) {
+      // 23505 is Postgres "unique violation"; the only unique user input is the email.
+      if ((err as { code?: string }).code !== '23505') throw err;
+      return reply.status(409).send({ error: 'That email already has an account' });
+    }
 
     try {
       const child = await provisionOrganization(deps, {

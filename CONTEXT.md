@@ -96,3 +96,13 @@ R2/
 - The transfer response has no reference, so `transactions.omni_transfer_ref` is left empty and `/billing/minutes` no longer returns `transferRef`.
 - Verified with `npm test` and `npm run typecheck` against mocks and a stubbed `fetch`. Not yet run against the live API.
 - Remaining: authentication, payment verification, duplicate-transfer protection (record the attempt, check the credit ledger before retrying), background retry worker, KYC and phone numbers.
+
+### 2026-12-21 — Add a demo page for the prototype review
+
+**Author:** @mk-ctrl
+
+- Added a single-page demo at `/` (`src/demo/index.html`, `src/routes/demo.ts`): signup, add minutes, buy call lines, and a view of the shared line pool.
+- The page has no login, so it is registered only in mock mode outside production. No build step or new dependencies.
+- A duplicate signup email now returns 409 instead of 500.
+- Verified with `npm test`, `npm run typecheck`, and a click-through in headless Edge at 1280px and 390px.
+- This is a prototype, not the planned React frontend.

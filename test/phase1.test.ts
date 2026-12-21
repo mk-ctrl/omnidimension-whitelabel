@@ -99,7 +99,7 @@ describe('Phase 1: Orgs, OmniDimension mock provisioning, and Billing', () => {
       expect(signup.json().status).toBe('provisioning');
 
       const duplicate = await app.inject({ method: 'POST', url: '/orgs/signup', payload });
-      expect(duplicate.statusCode).toBeGreaterThanOrEqual(400);
+      expect(duplicate.statusCode).toBe(409);
 
       const organizations = await db.query('SELECT id FROM organizations');
       const users = await db.query('SELECT id FROM users');

@@ -4,6 +4,7 @@ import { loadConfig, type AppConfig } from './config.js';
 import { createDbClient, type DbClient } from './db/client.js';
 import { createOmniDimensionClient, type OmniDimensionClient } from './omnidimension/index.js';
 import { registerBillingRoutes } from './routes/billing.js';
+import { registerDemoRoutes } from './routes/demo.js';
 import { registerHealthRoutes } from './routes/health.js';
 import { registerOrgRoutes } from './routes/orgs.js';
 
@@ -21,6 +22,10 @@ export async function buildApp(overrides?: {
   registerHealthRoutes(app);
   registerOrgRoutes(app, { db, omni, config });
   registerBillingRoutes(app, { db, omni, config });
+  const mock = config.OMNIDIMENSION_MOCK || !config.OMNIDIMENSION_API_KEY;
+  if (mock && config.NODE_ENV !== 'production') {
+    registerDemoRoutes(app, { db, config });
+  }
 
   app.addHook('onClose', async () => {
     await db.close();
