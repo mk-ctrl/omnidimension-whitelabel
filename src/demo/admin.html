@@ -38,6 +38,11 @@
         <tbody id="rows"></tbody>
       </table></div>
     </div>
+    <div class="panel">
+      <h2>Recent payments</h2>
+      <p class="muted" id="noPayments">No payments yet. These are test payments from customer checkout.</p>
+      <div class="scroll"><table><tbody id="payments"></tbody></table></div>
+    </div>
   </div>
 </main>
 
@@ -97,7 +102,16 @@
     clearTimeout(timer);
     const res = await fetch('/admin/overview');
     if (!res.ok) { show('loginBox'); return; }
-    const { pool, customers } = await res.json();
+    const { pool, customers, payments } = await res.json();
+    $('noPayments').hidden = payments.length > 0;
+    $('payments').replaceChildren(...payments.map((payment) => {
+      const tr = document.createElement('tr');
+      const amount = new Intl.NumberFormat(payment.currency === 'INR' ? 'en-IN' : 'en-US',
+        { style: 'currency', currency: payment.currency }).format(payment.amount);
+      const when = new Date(payment.created_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
+      for (const text of [payment.name, payment.invoice_id, when, amount]) tr.insertCell().textContent = text;
+      return tr;
+    }));
     $('poolText').textContent = `${pool.sold} of ${pool.size} given out, ${pool.size - pool.sold} free`;
     $('cells').replaceChildren(...Array.from({ length: pool.size }, (_, i) =>
       Object.assign(document.createElement('i'), { className: i < pool.sold ? 'sold' : '' })));

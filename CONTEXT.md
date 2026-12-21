@@ -128,3 +128,14 @@ R2/
 - In demo mode with a real key the server listens on `localhost` only, because of the built-in admin password.
 - Verified with `npm test`, `npm run typecheck`, and one short live call from headless Edge with a fake microphone (greeting received). Two-way speech has not been checked by a person.
 - Remaining: per-customer agents under real child accounts, call logs, usage deduction, phone numbers and KYC.
+
+### 2026-12-21 — Buy credits flow with a simulated payment
+
+**Author:** @mk-ctrl
+
+- Customers pick a minutes pack and/or call lines, review the order with tax, pay, and get an invoice number. The admin page lists recent payments.
+- The payment is simulated and collects no card details. `/store` routes exist only in demo mode, because they credit accounts without taking money.
+- Prices are computed on the server from sample values in `src/routes/store.ts`. None are agreed yet.
+- Moved crediting logic into `src/credits.ts`, shared by admin grants and checkout.
+- Verified with `npm test`, `npm run typecheck` and a browser click-through of the purchase.
+- Remaining before real payments: a gateway (Razorpay/Stripe) with verified webhooks, crediting only after confirmation, proper tax invoices, and duplicate-order protection.

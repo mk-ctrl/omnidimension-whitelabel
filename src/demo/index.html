@@ -9,7 +9,11 @@
 <body>
 <header><div class="wrap">
   <span class="brand">Tringflow</span>
-  <button id="logout" hidden>Log out</button>
+  <nav id="nav" hidden>
+    <button data-view="overview">Overview</button>
+    <button data-view="plans">Buy credits</button>
+    <button id="logout">Log out</button>
+  </nav>
 </div></header>
 
 <main class="wrap">
@@ -40,23 +44,67 @@
   <p class="note" id="note" role="status"></p>
 
   <div id="dashboard" hidden>
-    <h1 id="company"></h1>
-    <p class="muted" id="status"></p>
-    <div class="panel figures">
-      <p>Minutes available<strong id="minutes">0</strong></p>
-      <p>Call lines<strong id="lines">0</strong></p>
-    </div>
-    <div class="panel" id="agentBox" hidden>
-      <h2>Your voice agent</h2>
-      <p class="muted" id="callState"></p>
-      <p class="actions"><button id="talk">Talk to your agent</button></p>
-      <ul class="transcript" id="transcript" aria-live="polite"></ul>
-    </div>
-    <div class="panel">
-      <h2>Credit history</h2>
-      <p class="muted" id="empty">Nothing added yet. Credits from Tringflow will show up here.</p>
-      <table><tbody id="history"></tbody></table>
-    </div>
+    <section id="overview">
+      <h1 id="company"></h1>
+      <p class="muted" id="status"></p>
+      <div class="panel figures">
+        <p>Minutes available<strong id="minutes">0</strong></p>
+        <p>Call lines<strong id="lines">0</strong></p>
+        <button class="push" data-view="plans">Buy credits</button>
+      </div>
+      <div class="panel" id="agentBox" hidden>
+        <h2>Your voice agent</h2>
+        <p class="muted" id="callState"></p>
+        <p class="actions"><button id="talk">Talk to your agent</button></p>
+        <ul class="transcript" id="transcript" aria-live="polite"></ul>
+      </div>
+      <div class="panel">
+        <h2>Payments and credits</h2>
+        <p class="muted" id="empty">Nothing yet. Your purchases will show up here.</p>
+        <div class="scroll"><table><tbody id="history"></tbody></table></div>
+      </div>
+    </section>
+
+    <section id="plans" hidden>
+      <h1>Buy credits</h1>
+      <p class="muted">Choose a minutes pack, call lines, or both. Sample prices.</p>
+      <div class="choices" id="packs" role="radiogroup" aria-label="Minutes pack"></div>
+      <div class="panel">
+        <h2>Call lines</h2>
+        <p class="muted" id="lineInfo"></p>
+        <label class="short">Lines to add<input id="lineCount" type="number" min="0" step="1" value="0"></label>
+      </div>
+      <div class="panel summary">
+        <p class="total">Total <strong id="planTotal"></strong></p>
+        <button id="toPay">Continue to payment</button>
+      </div>
+    </section>
+
+    <section id="pay" hidden>
+      <h1>Payment</h1>
+      <p class="test">Test mode. No money is charged and no card details are asked for.</p>
+      <div class="split">
+        <div class="panel">
+          <h2>Pay with</h2>
+          <div id="methods"></div>
+          <button class="wide" id="payNow"></button>
+          <p class="switch"><button class="link" data-view="plans">Change order</button></p>
+        </div>
+        <div class="panel">
+          <h2>Order summary</h2>
+          <table><tbody id="summary"></tbody></table>
+        </div>
+      </div>
+    </section>
+
+    <section id="receipt" hidden>
+      <div class="panel auth">
+        <h1>Payment complete</h1>
+        <p class="muted">Test payment. No money was charged.</p>
+        <table><tbody id="receiptRows"></tbody></table>
+        <button class="wide" data-view="overview">Back to overview</button>
+      </div>
+    </section>
   </div>
 </main>
 
@@ -66,16 +114,36 @@
   let timer;
   let call = null; // the live web call, if any
   let starting = false;
+  let catalog = null;
+  let order = { pack: 'growth', lines: 0 };
 
   const say = (text, kind = '') => { $('note').textContent = text; $('note').className = 'note ' + kind; };
   const post = (url, body) => fetch(url, {
     method: 'POST',
     ...(body && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
   });
+  const money = (value, currency) =>
+    new Intl.NumberFormat(currency === 'INR' ? 'en-IN' : 'en-US', { style: 'currency', currency }).format(value);
+  const count = (value) => Number(value).toLocaleString('en-IN');
+
+  function row(cells) {
+    const tr = document.createElement('tr');
+    for (const text of cells) tr.insertCell().textContent = text;
+    return tr;
+  }
 
   function show(id) {
     for (const box of ['signupBox', 'loginBox', 'dashboard']) $(box).hidden = box !== id;
-    $('logout').hidden = id !== 'dashboard';
+    $('nav').hidden = id !== 'dashboard';
+  }
+
+  function view(name) {
+    say('');
+    for (const section of ['overview', 'plans', 'pay', 'receipt']) $(section).hidden = section !== name;
+    for (const button of $('nav').querySelectorAll('[data-view]')) {
+      button.classList.toggle('current', button.dataset.view === (name === 'overview' ? 'overview' : 'plans'));
+    }
+    window.scrollTo(0, 0);
   }
 
   // Loads the dashboard, and keeps it fresh so credits from the admin appear on their own.
@@ -94,23 +162,114 @@
     }
     $('company').textContent = account.name;
     $('status').textContent = account.status === 'active' ? 'Account active' : 'Account is still being set up';
-    $('minutes').textContent = account.minutes.toLocaleString('en-IN');
+    $('minutes').textContent = count(account.minutes);
     $('lines').textContent = account.lines;
     $('empty').hidden = history.length > 0;
-    $('history').replaceChildren(...history.map((item) => {
-      const row = document.createElement('tr');
-      const what = item.type === 'lines'
-        ? `${item.lines} call lines added`
-        : `${Number(item.minutes).toLocaleString('en-IN')} minutes added`;
-      const when = new Date(item.created_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
-      for (const text of [what, when]) row.insertCell().textContent = text;
-      return row;
-    }));
+    $('history').replaceChildren(...history.map((item) => row([
+      item.type === 'lines' ? `${item.lines} call lines` : `${count(item.minutes)} minutes`,
+      new Date(item.created_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }),
+      item.invoice_id ?? 'Added by Tringflow',
+      item.invoice_id ? money(item.amount, account.currency) : '',
+    ])));
     show('dashboard');
     timer = setTimeout(() => load().catch(() => {}), 3000);
     return true;
   }
 
+  function quote() {
+    const pack = catalog.packs.find((p) => p.id === order.pack);
+    const items = [];
+    if (pack) items.push([`${pack.name}: ${count(pack.minutes)} minutes`, pack.price]);
+    if (order.lines > 0) items.push([`${order.lines} call lines`, order.lines * catalog.linePrice]);
+    const subtotal = items.reduce((sum, [, price]) => sum + price, 0);
+    const tax = Math.round(subtotal * catalog.taxRate * 100) / 100;
+    return { items, subtotal, tax, total: subtotal + tax };
+  }
+
+  function updatePlans() {
+    const { total } = quote();
+    $('planTotal').textContent = money(total, catalog.currency) + (catalog.taxRate ? ` incl. ${catalog.taxName}` : '');
+    $('toPay').disabled = total === 0 || order.lines > catalog.freeLines;
+    say(order.lines > catalog.freeLines ? `Only ${catalog.freeLines} lines are available right now.` : '', 'bad');
+  }
+
+  async function openPlans() {
+    view('plans');
+    const res = await fetch('/store/catalog');
+    if (!res.ok) return say('Buying credits is not available right now.', 'bad');
+    catalog = await res.json();
+    $('lineInfo').textContent =
+      `${money(catalog.linePrice, catalog.currency)} per line. Each line carries one live call at a time.`;
+    const choices = [...catalog.packs, { id: null, name: 'No minutes', minutes: 0, price: 0 }];
+    $('packs').replaceChildren(...choices.map((pack) => {
+      const label = document.createElement('label');
+      label.className = 'choice';
+      const input = Object.assign(document.createElement('input'), { type: 'radio', name: 'pack', checked: order.pack === pack.id });
+      input.addEventListener('change', () => { order.pack = pack.id; updatePlans(); });
+      const text = [
+        ['span', pack.name],
+        ['strong', pack.minutes ? `${count(pack.minutes)} min` : 'Lines only'],
+        ['span', pack.price ? money(pack.price, catalog.currency) : ''],
+      ].map(([tag, value]) => Object.assign(document.createElement(tag), { textContent: value }));
+      label.append(input, ...text);
+      return label;
+    }));
+    $('lineCount').value = order.lines;
+    updatePlans();
+  }
+
+  function openPay() {
+    const { items, subtotal, tax, total } = quote();
+    const lines = [...items, ['Subtotal', subtotal]];
+    if (catalog.taxRate) lines.push([`${catalog.taxName} ${catalog.taxRate * 100}%`, tax]);
+    lines.push(['Total', total]);
+    $('summary').replaceChildren(...lines.map(([what, value]) => row([what, money(value, catalog.currency)])));
+    const methods = catalog.currency === 'INR' ? ['UPI', 'Card', 'Net banking'] : ['Card', 'Bank transfer'];
+    $('methods').replaceChildren(...methods.map((method, i) => {
+      const label = document.createElement('label');
+      label.className = 'method';
+      label.append(Object.assign(document.createElement('input'), { type: 'radio', name: 'method', checked: i === 0 }), method);
+      return label;
+    }));
+    $('payNow').textContent = `Pay ${money(total, catalog.currency)}`;
+    $('payNow').disabled = false;
+    view('pay');
+  }
+
+  $('lineCount').addEventListener('input', () => {
+    order.lines = Math.max(0, Math.floor(Number($('lineCount').value) || 0));
+    updatePlans();
+  });
+  $('toPay').addEventListener('click', openPay);
+
+  $('payNow').addEventListener('click', async () => {
+    $('payNow').disabled = true;
+    $('payNow').textContent = 'Processing payment';
+    say('');
+    try {
+      await new Promise((done) => setTimeout(done, 1200)); // stands in for the payment gateway
+      const res = await post('/store/checkout', { pack: order.pack ?? undefined, lines: order.lines });
+      const data = await res.json();
+      if (!res.ok) {
+        openPay();
+        return say(res.status === 409 ? `Only ${data.available} lines are available. Change your order.` : 'The payment did not go through.', 'bad');
+      }
+      const paid = [['Invoice', data.invoiceId], ['Amount paid', money(data.total, data.currency)]];
+      if (data.minutes) paid.push(['Minutes added', count(data.minutes)]);
+      if (data.lines) paid.push(['Call lines added', data.lines]);
+      $('receiptRows').replaceChildren(...paid.map(row));
+      order = { pack: 'growth', lines: 0 };
+      await load();
+      view('receipt');
+    } catch {
+      openPay();
+      say('Could not reach the server. Check that it is running, then try again.', 'bad');
+    }
+  });
+
+  for (const button of document.querySelectorAll('[data-view]')) {
+    button.addEventListener('click', () => (button.dataset.view === 'plans' ? openPlans() : view(button.dataset.view)));
+  }
   for (const link of document.querySelectorAll('[data-show]')) {
     link.addEventListener('click', () => { say(''); show(link.dataset.show); });
   }
@@ -122,7 +281,7 @@
     try {
       const res = await post(url, body);
       if (!res.ok) say(failure(res.status), 'bad');
-      else { form.reset(); await load(); }
+      else { form.reset(); view('overview'); await load(); }
     } catch {
       say('Could not reach the server. Check that it is running, then try again.', 'bad');
     }
@@ -191,11 +350,13 @@
     clearTimeout(timer);
     endCall('');
     $('transcript').replaceChildren();
+    order = { pack: 'growth', lines: 0 };
     await post('/auth/logout');
     say('');
     show('loginBox');
   });
 
+  view('overview');
   load().then((loggedIn) => loggedIn || show('signupBox')).catch(() => show('signupBox'));
 </script>
 </body>

@@ -11,6 +11,7 @@ import { registerBillingRoutes } from './routes/billing.js';
 import { registerDemoRoutes } from './routes/demo.js';
 import { registerHealthRoutes } from './routes/health.js';
 import { registerOrgRoutes } from './routes/orgs.js';
+import { registerStoreRoutes } from './routes/store.js';
 
 export async function buildApp(overrides?: {
   config?: AppConfig;
@@ -31,6 +32,7 @@ export async function buildApp(overrides?: {
   if (isDemoMode(config)) {
     registerDemoRoutes(app);
     registerAgentRoutes(app, { db, config });
+    registerStoreRoutes(app, { db, omni, config });
   }
 
   app.addHook('onClose', async () => {

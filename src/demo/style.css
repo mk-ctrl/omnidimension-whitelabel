@@ -10,7 +10,30 @@ body { background: var(--page); color: var(--ink); font: 16px/1.5 "Segoe UI", sy
 header { background: var(--ink); color: #fff; }
 header .wrap { display: flex; justify-content: space-between; align-items: center; gap: 16px; min-height: 64px; padding-bottom: 0; }
 .brand { font: 600 26px var(--display); }
-header button { background: transparent; border-color: #8c9abb; }
+nav { display: flex; gap: 8px; flex-wrap: wrap; }
+header button { background: transparent; border-color: transparent; }
+header button.current { border-bottom-color: #fff; border-radius: 0; }
+#logout { border-color: #8c9abb; }
+.push { margin-left: auto; align-self: center; }
+.wide { width: 100%; margin-top: 18px; }
+.choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-top: 24px; }
+.choice { margin: 0; padding: 18px; background: var(--surface); border: 2px solid var(--rule); border-radius: 10px; cursor: pointer; }
+.choice:has(input:checked) { border-color: var(--blue); }
+.choice:has(input:focus-visible) { outline: 3px solid #f2a900; }
+.choice { position: relative; }
+.choice input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.choice span { display: block; min-height: 24px; }
+.choice strong { display: block; font: 600 28px/1.4 var(--display); color: var(--ink); }
+.short { max-width: 160px; }
+.summary { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px; }
+.total strong { font: 600 28px var(--display); margin-left: 8px; }
+.split { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; align-items: start; }
+.method { display: flex; align-items: center; gap: 10px; color: var(--ink); font-size: 16px; padding: 10px 0; margin: 0; }
+.method input { width: auto; margin: 0; }
+.test { margin-top: 12px; padding: 10px 14px; background: #fff4d6; border-left: 4px solid #f2a900; }
+#summary td:last-child, #receiptRows td:last-child { text-align: right; }
+#summary tr:last-child { font-weight: 700; }
+@media (max-width: 640px) { .split { grid-template-columns: 1fr; } .push { margin-left: 0; } }
 h1 { font: 600 32px/1.15 var(--display); margin: 36px 0 6px; overflow-wrap: anywhere; }
 h2 { font: 600 21px var(--display); margin-bottom: 10px; }
 .muted { color: var(--muted); }
