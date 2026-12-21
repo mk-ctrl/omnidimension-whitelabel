@@ -7,6 +7,7 @@ import { registerBillingRoutes } from './routes/billing.js';
 import { registerHealthRoutes } from './routes/health.js';
 import { registerOrgRoutes } from './routes/orgs.js';
 import { ProvisioningWorker } from './omnidimension/worker.js';
+import { registerAuthRoutes } from './routes/auth.js';
 
 export async function buildApp(overrides?: {
   config?: AppConfig;
@@ -18,9 +19,11 @@ export async function buildApp(overrides?: {
   const omni = overrides?.omni ?? createOmniDimensionClient(config);
 
   const app = Fastify({ logger: config.NODE_ENV !== 'test' });
+  app.decorateRequest('auth', null);
   const worker = new ProvisioningWorker({ db, omni, logger: app.log });
 
   registerHealthRoutes(app);
+  registerAuthRoutes(app, db);
   registerOrgRoutes(app, { db, config });
   registerBillingRoutes(app, { db, omni, config });
 

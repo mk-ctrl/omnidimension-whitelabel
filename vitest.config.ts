@@ -3,6 +3,8 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   test: {
     environment: 'node',
-    testTimeout: 30000,
+    // Embedded PostgreSQL and real password hashing are resource-intensive on CI and local machines.
+    fileParallelism: false,
+    testTimeout: 60000,
   },
 });

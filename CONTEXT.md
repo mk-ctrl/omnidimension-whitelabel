@@ -7,6 +7,7 @@
 ## 1. Goal & Architecture
 - **Tringflow** is a white-label voice-AI platform; **OmniDimension** runs the voice infrastructure in the background via a single parent (reseller) API key.
 - Customers never see or log in to OmniDimension. Each customer organization maps 1:1 to an OmniDimension child organization + user (`user_id`).
+- Each Tringflow organization can have multiple independent Tringflow user accounts. Each user belongs to one organization, and the team shares its single OmniDimension child account.
 - Built in `R2` to be integrated into `tringflow/unified_platform`.
 
 ## 2. Tech Stack (Matched to `unified_platform`)
@@ -27,6 +28,9 @@ R2/
 ├── src/
 │   ├── server.ts               # Fastify app & route registration
 │   ├── config.ts               # Env config (Zod-validated)
+│   ├── auth/
+│   │   ├── credentials.ts       # Password hashing and random token utilities
+│   │   └── sessions.ts          # Session creation, rotation, authentication and throttling
 │   ├── db/
 │   │   ├── client.ts           # PGlite (dev/test) & pg (prod) connection
 │   │   └── schema.sql          # Core tables (orgs, users, transactions, audit_log, etc.)
@@ -37,17 +41,37 @@ R2/
 │   │   ├── worker.ts           # PostgreSQL job claiming, lease renewal, and retries
 │   │   └── index.ts            # Factory selecting HTTP vs Mock based on env
 │   └── routes/
+│       ├── auth.ts             # Login, refresh, logout, identity and invitation acceptance
 │       ├── health.ts           # GET /health
 │       ├── orgs.ts             # Stage 1: Signup & org setup + child provisioning
 │       └── billing.ts          # Stage 3: Minute transfers & call line (concurrency) updates
 └── test/
-    └── phase1.test.ts          # Tests for org setup, roles, and billing/oversell guard
+    ├── auth.test.ts            # Authentication, token rotation, membership and tenant isolation
+    └── phase1.test.ts          # Org setup, background provisioning and billing/oversell guard
 ```
 
 ## 4. Current Status
 - **Phase 1 (Base):** Scaffolding project config, DB schema, `OmniDimensionClient` adapter (with mock mode for running without a live master key), and Stage 1/3 core routes.
 - **Provisioning reliability:** Signup atomically creates the organization, owner, and job, then returns `201` with `provisioning`. A background worker claims jobs using row locks, maintains a renewable lease and retries with backoff and jitter. `GET /orgs/:orgId/status` reports `provisioning`, `active`, or `provisioning_failed` for the provisioning lifecycle.
-- **Next:** Add authenticated organization access and operational recovery for exhausted provisioning jobs. Validate the real reseller API, connect the frontend (`web/`), integrate payment webhooks, and build Phase 2 (Agents & test calls).
+- **Authentication and tenant access:** Signup requires an owner password and creates a session. Users log in with email and password, authenticate using bearer access tokens, rotate refresh tokens, and log out. Organization and billing endpoints enforce the authenticated organization. Owners can invite additional owners or editors with independent credentials; both roles share the same customer organization.
+- **Next:** Build the login/team frontend, add verified email delivery and credential recovery, and operational recovery for exhausted provisioning jobs. Validate the real reseller API, integrate payment webhooks, and build Phase 2 (Agents & test calls).
+
+### Authentication and team API
+
+| Method | Route | Access and purpose |
+| --- | --- | --- |
+| POST | `/orgs/signup` | Public; existing signup fields plus `ownerPassword` (15–128 characters). Returns organization/user IDs and session tokens. |
+| POST | `/auth/login` | Public; `email` and `password`. Returns identity and session tokens. |
+| POST | `/auth/refresh` | `refreshToken`; rotates both tokens and returns the replacement pair. |
+| POST | `/auth/logout` | `refreshToken`; revokes the associated session. |
+| GET | `/auth/me` | Bearer access token; returns `userId`, `orgId`, `email` and `role`. |
+| GET | `/orgs/:orgId/status` | Same-organization bearer access token; returns provisioning status. |
+| GET | `/orgs/:orgId/members` | Same-organization bearer access token; lists users and roles. |
+| POST | `/orgs/:orgId/invitations` | Same-organization owner; `email` and optional `role` (`editor` by default). Returns a one-time `token` valid for 24 hours. |
+| POST | `/auth/accept-invitation` | Public; `token` and new `password`. Creates team membership and returns session tokens. |
+| POST | `/billing/minutes`, `/billing/lines` | Same-organization bearer access token; require an active organization. |
+
+Protected requests send `Authorization: Bearer <accessToken>`. Invitations are returned to the owner for private delivery. Access tokens last 15 minutes and sessions expire after 30 days from login or signup. Refresh rotation invalidates both the previous access and refresh tokens.
 
 ## 5. Engineering Documentation Practice
 
@@ -58,6 +82,21 @@ R2/
 - Record important design trade-offs and engineering concepts so the reasoning remains available to future contributors and for interview preparation.
 
 ## 6. Changelog
+
+### 2026-12-21 — Authentication and organization team accounts
+
+**Author:** @mk-ctrl
+
+- Added salted scrypt password hashing using Node's crypto module. Login normalizes email addresses and provides generic errors for invalid credentials; new passwords require 15–128 characters.
+- Added random opaque access and refresh tokens, stored only as SHA-256 hashes in PostgreSQL. Database-backed sessions allow immediate revocation and current membership checks. Refresh rotates both tokens through a conditional atomic update so simultaneous refresh attempts cannot both succeed.
+- Signup now atomically creates the organization, first owner with password hash, provisioning job and login session. The client can check its provisioning status immediately with the access token.
+- Simplified roles to owner and editor. Owners can invite teammates, and both roles have the same organization and billing access at this stage. Existing developer, campaign manager and viewer roles migrate to editor. Each user has an independent login and belongs to one organization.
+- Added one-time 24-hour invitations. Accepting an invitation creates the user and session transactionally without scheduling a second OmniDimension child account. Owners share the invitation token privately until email delivery is integrated.
+- Protected all organization reads, invitation operations and billing routes by using the authenticated membership as the tenant boundary. Added fixed-window database-backed throttling for password login, signup and invitation acceptance attempts.
+- Existing accounts created before password support retain their records but require verified password enrollment before login. Case-insensitive email uniqueness is enforced; any legacy accounts whose emails differ only by letter case need resolution before applying that index. Application deployment still needs TLS, verified email delivery, account recovery, trusted proxy configuration for IP throttling, and cleanup of expired session/throttling records.
+- Run integration suites sequentially with an increased timeout to accommodate embedded PostgreSQL and real scrypt hashing on resource-constrained machines.
+- Verified TypeScript and all seven integration tests, covering successful login, incorrect credentials, token rotation and expiration, logout, rate limiting, invitation expiry and single-use acceptance, shared team access, cross-tenant rejection, and the existing provisioning and billing workflow.
+- Security references: [OWASP password storage](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html), [OWASP authentication](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html), and [OWASP session management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html).
 
 ### 2026-12-21 — Asynchronous provisioning worker
 

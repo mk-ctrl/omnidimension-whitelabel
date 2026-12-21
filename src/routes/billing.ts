@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { AppConfig } from '../config.js';
 import type { DbClient } from '../db/client.js';
 import type { OmniDimensionClient } from '../omnidimension/index.js';
+import { authenticate } from '../auth/sessions.js';
 
 const buyMinutesSchema = z.object({
   orgId: z.string().min(1),
@@ -21,15 +22,16 @@ export function registerBillingRoutes(
   app: FastifyInstance,
   deps: { db: DbClient; omni: OmniDimensionClient; config: AppConfig },
 ) {
-  app.post('/billing/minutes', async (request, reply) => {
+  app.post('/billing/minutes', { preHandler: authenticate(deps.db) }, async (request, reply) => {
     const parsed = buyMinutesSchema.safeParse(request.body);
     if (!parsed.success) {
       return reply.status(400).send({ error: 'Invalid input', details: parsed.error.flatten() });
     }
 
     const { orgId, minutes, amount } = parsed.data;
+    if (orgId !== request.auth?.orgId) return reply.status(404).send({ error: 'Organization not found' });
     const { rows } = await deps.db.query<{ omni_org_id: string | null; sell_rate: string }>(
-      `SELECT omni_org_id, sell_rate FROM organizations WHERE id = $1`,
+      `SELECT omni_org_id, sell_rate FROM organizations WHERE id = $1 AND status = 'active'`,
       [orgId],
     );
 
@@ -59,13 +61,14 @@ export function registerBillingRoutes(
     return reply.status(200).send({ txId, transferRef: transfer.transfer_ref, minutes });
   });
 
-  app.post('/billing/lines', async (request, reply) => {
+  app.post('/billing/lines', { preHandler: authenticate(deps.db) }, async (request, reply) => {
     const parsed = buyLinesSchema.safeParse(request.body);
     if (!parsed.success) {
       return reply.status(400).send({ error: 'Invalid input', details: parsed.error.flatten() });
     }
 
     const { orgId, lines, amount } = parsed.data;
+    if (orgId !== request.auth?.orgId) return reply.status(404).send({ error: 'Organization not found' });
 
     // Oversell guard: sum(lines sold to all customers) + new lines <= pool
     const poolRes = await deps.db.query<{ total_sold: string }>(
@@ -80,7 +83,7 @@ export function registerBillingRoutes(
     }
 
     const orgRes = await deps.db.query<{ omni_user_id: string | null; lines_purchased: number }>(
-      `SELECT omni_user_id, lines_purchased FROM organizations WHERE id = $1`,
+      `SELECT omni_user_id, lines_purchased FROM organizations WHERE id = $1 AND status = 'active'`,
       [orgId],
     );
     const org = orgRes.rows[0];

@@ -13,6 +13,10 @@ export interface DbClient extends DbExecutor {
   close(): Promise<void>;
 }
 
+export function isUniqueViolation(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === '23505';
+}
+
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const SCHEMA_SQL = readFileSync(join(__dirname, 'schema.sql'), 'utf-8');
 

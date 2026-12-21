@@ -4,6 +4,8 @@ import { buildApp } from '../src/server.js';
 import { ProvisioningWorker } from '../src/omnidimension/worker.js';
 import { provisionOrganization } from '../src/omnidimension/provision.js';
 
+const ownerPassword = 'a-test-password-for-owner';
+
 describe('Phase 1: Orgs, OmniDimension mock provisioning, and Billing', () => {
   it('creates an org, provisions OmniDimension child in mock mode, and enforces line pool oversell guard', async () => {
     const config = loadConfig({
@@ -28,14 +30,16 @@ describe('Phase 1: Orgs, OmniDimension mock provisioning, and Billing', () => {
           country: 'IN',
           currency: 'INR',
           ownerEmail: 'owner@acme.test',
+          ownerPassword,
         },
       });
 
       expect(signup.statusCode).toBe(201);
       const signupBody = signup.json();
+      const headers = { authorization: `Bearer ${signupBody.accessToken}` };
       expect(signupBody.status).toBe('provisioning');
       expect(await worker.runOnce()).toBe(true);
-      const status = await app.inject({ method: 'GET', url: `/orgs/${signupBody.orgId}/status` });
+      const status = await app.inject({ method: 'GET', url: `/orgs/${signupBody.orgId}/status`, headers });
       expect(status.json()).toEqual({ status: 'active' });
       const org = await db.query<{ omni_user_id: string; omni_org_id: string }>(
         'SELECT omni_user_id, omni_org_id FROM organizations WHERE id = $1', [signupBody.orgId],
@@ -51,6 +55,7 @@ describe('Phase 1: Orgs, OmniDimension mock provisioning, and Billing', () => {
       const buyMinutes = await app.inject({
         method: 'POST',
         url: '/billing/minutes',
+        headers,
         payload: {
           orgId: signupBody.orgId,
           minutes: 1000,
@@ -63,6 +68,7 @@ describe('Phase 1: Orgs, OmniDimension mock provisioning, and Billing', () => {
       const buyLinesOk = await app.inject({
         method: 'POST',
         url: '/billing/lines',
+        headers,
         payload: {
           orgId: signupBody.orgId,
           lines: 3,
@@ -75,6 +81,7 @@ describe('Phase 1: Orgs, OmniDimension mock provisioning, and Billing', () => {
       const buyLinesOversell = await app.inject({
         method: 'POST',
         url: '/billing/lines',
+        headers,
         payload: {
           orgId: signupBody.orgId,
           lines: 3,
@@ -99,6 +106,7 @@ describe('Phase 1: Orgs, OmniDimension mock provisioning, and Billing', () => {
         country: 'IN',
         currency: 'INR',
         ownerEmail: 'owner@acme.test',
+        ownerPassword,
       };
       const signup = await app.inject({ method: 'POST', url: '/orgs/signup', payload });
       expect(signup.statusCode).toBe(201);
@@ -122,7 +130,8 @@ describe('Phase 1: Orgs, OmniDimension mock provisioning, and Billing', () => {
       await db.query('UPDATE provisioning_jobs SET available_at = NOW()');
       expect(await worker.runOnce()).toBe(true);
       expect(lookup).toHaveBeenCalledTimes(2);
-      const status = await app.inject({ method: 'GET', url: `/orgs/${signup.json().orgId}/status` });
+      const status = await app.inject({ method: 'GET', url: `/orgs/${signup.json().orgId}/status`,
+        headers: { authorization: `Bearer ${signup.json().accessToken}` } });
       expect(status.json()).toEqual({ status: 'active' });
     } finally {
       await app.close();
@@ -133,7 +142,7 @@ describe('Phase 1: Orgs, OmniDimension mock provisioning, and Billing', () => {
     const { app, db, omni, worker } = await buildApp({ config: loadConfig({ NODE_ENV: 'test' }) });
     try {
       await app.inject({ method: 'POST', url: '/orgs/signup', payload: {
-        companyName: 'Lease Test', country: 'US', currency: 'USD', ownerEmail: 'lease@example.test',
+        companyName: 'Lease Test', country: 'US', currency: 'USD', ownerEmail: 'lease@example.test', ownerPassword,
       } });
       const otherWorker = new ProvisioningWorker({ db, omni, logger: app.log });
       const [first, other] = await Promise.all([worker.claim(), otherWorker.claim()]);
@@ -166,13 +175,14 @@ describe('Phase 1: Orgs, OmniDimension mock provisioning, and Billing', () => {
         throw new Error('Connection lost after creation');
       });
       const signup = await app.inject({ method: 'POST', url: '/orgs/signup', payload: {
-        companyName: 'Recovery Test', country: 'US', currency: 'USD', ownerEmail: 'recovery@example.test',
+        companyName: 'Recovery Test', country: 'US', currency: 'USD', ownerEmail: 'recovery@example.test', ownerPassword,
       } });
       await worker.runOnce();
       await db.query('UPDATE provisioning_jobs SET available_at = NOW()');
       await worker.runOnce();
       expect(spy).toHaveBeenCalledTimes(1);
-      const status = await app.inject({ method: 'GET', url: `/orgs/${signup.json().orgId}/status` });
+      const status = await app.inject({ method: 'GET', url: `/orgs/${signup.json().orgId}/status`,
+        headers: { authorization: `Bearer ${signup.json().accessToken}` } });
       expect(status.json()).toEqual({ status: 'active' });
     } finally {
       await app.close();
@@ -184,7 +194,7 @@ describe('Phase 1: Orgs, OmniDimension mock provisioning, and Billing', () => {
     try {
       const create = vi.spyOn(omni, 'createChildUser').mockRejectedValue(new Error('Request outcome unknown'));
       const signup = await app.inject({ method: 'POST', url: '/orgs/signup', payload: {
-        companyName: 'Failed Provisioning', country: 'US', currency: 'USD', ownerEmail: 'failed@example.test',
+        companyName: 'Failed Provisioning', country: 'US', currency: 'USD', ownerEmail: 'failed@example.test', ownerPassword,
       } });
       for (let attempt = 0; attempt < 5; attempt++) {
         await db.query('UPDATE provisioning_jobs SET available_at = NOW()');
@@ -192,7 +202,8 @@ describe('Phase 1: Orgs, OmniDimension mock provisioning, and Billing', () => {
       }
       expect(create).toHaveBeenCalledTimes(1);
       expect(await worker.runOnce()).toBe(false);
-      const status = await app.inject({ method: 'GET', url: `/orgs/${signup.json().orgId}/status` });
+      const status = await app.inject({ method: 'GET', url: `/orgs/${signup.json().orgId}/status`,
+        headers: { authorization: `Bearer ${signup.json().accessToken}` } });
       expect(status.json()).toEqual({ status: 'provisioning_failed' });
     } finally {
       await app.close();
