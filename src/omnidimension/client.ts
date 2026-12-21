@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomInt } from 'node:crypto';
 import type {
   CreateChildUserInput,
   CreateChildUserResult,
@@ -7,6 +7,26 @@ import type {
   TransferCreditsInput,
   TransferCreditsResult,
 } from './types.js';
+
+const DASHBOARD_MENU_FLAGS = [
+  'is_bots_menu_access',
+  'is_leads_access',
+  'is_voice_cloning_access',
+  'is_workflow_access',
+  'is_asr_evaluation_menu_access',
+  'is_train_with_call_recording_menu_access',
+  'is_call_logs_menu_access',
+  'is_call_simulation_menu_access',
+  'is_omni_crm_access',
+  'access_to_monitor_live_call',
+  'is_whatsapp_flow_enabled',
+  'is_billing_menu_access',
+  'is_knowledge_base_access',
+  'is_integration_access',
+  'is_phone_number_access',
+  'is_bulk_call_access',
+  'is_analytics_access',
+] as const;
 
 export class HttpOmniDimensionClient implements OmniDimensionClient {
   constructor(
@@ -33,17 +53,21 @@ export class HttpOmniDimensionClient implements OmniDimensionClient {
       return undefined as T;
     }
 
-    return (await res.json()) as T;
+    const json = (await res.json()) as { success?: boolean };
+    if (json.success === false) {
+      throw new Error(`OmniDimension API ${method} ${path} failed: ${JSON.stringify(json)}`);
+    }
+    return json as T;
   }
 
   async createChildUser(input: CreateChildUserInput): Promise<CreateChildUserResult> {
     return this.request<CreateChildUserResult>('/reseller/users/add', 'POST', input);
   }
 
-  async disableDashboardMenus(userId: string): Promise<void> {
-    await this.request<void>('/reseller/access-control', 'POST', {
+  async disableDashboardMenus(userId: number): Promise<void> {
+    await this.request<void>('/reseller/users/access-control', 'POST', {
       user_id: userId,
-      disable_all_menus: true,
+      dashboard_menu_access: Object.fromEntries(DASHBOARD_MENU_FLAGS.map((flag) => [flag, false])),
     });
   }
 
@@ -52,26 +76,28 @@ export class HttpOmniDimensionClient implements OmniDimensionClient {
   }
 
   async setChildConcurrencyLimit(input: SetConcurrencyLimitInput): Promise<void> {
-    await this.request<void>('/reseller/users/concurrency', 'POST', input);
+    await this.request<void>('/reseller/concurrency', 'POST', input);
   }
 }
+
+const mockId = () => randomInt(1, 2 ** 31 - 1);
 
 export class MockOmniDimensionClient implements OmniDimensionClient {
   async createChildUser(_input: CreateChildUserInput): Promise<CreateChildUserResult> {
     return {
-      user_id: `omni_usr_${randomUUID().slice(0, 8)}`,
-      organization_id: `omni_org_${randomUUID().slice(0, 8)}`,
+      user_id: mockId(),
+      organization_id: mockId(),
     };
   }
 
-  async disableDashboardMenus(_userId: string): Promise<void> {
+  async disableDashboardMenus(_userId: number): Promise<void> {
     // No-op in mock mode
   }
 
   async transferCredits(input: TransferCreditsInput): Promise<TransferCreditsResult> {
     return {
-      transfer_ref: `omni_tx_${randomUUID().slice(0, 8)}`,
-      minutes_credited: input.minutes,
+      new_from_balance: 0,
+      new_to_balance: input.minutes,
     };
   }
 

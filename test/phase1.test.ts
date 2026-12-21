@@ -26,14 +26,15 @@ describe('Phase 1: Orgs, OmniDimension mock provisioning, and Billing', () => {
           country: 'IN',
           currency: 'INR',
           ownerEmail: 'owner@acme.test',
+          ownerPhone: '+919876543210',
         },
       });
 
       expect(signup.statusCode).toBe(201);
       const signupBody = signup.json();
       expect(signupBody.status).toBe('active');
-      expect(signupBody.omniUserId).toMatch(/^omni_usr_/);
-      expect(signupBody.omniOrgId).toMatch(/^omni_org_/);
+      expect(signupBody.omniUserId).toEqual(expect.any(Number));
+      expect(signupBody.omniOrgId).toEqual(expect.any(Number));
       const job = await db.query<{ completed_at: string | null }>(
         'SELECT completed_at FROM provisioning_jobs WHERE org_id = $1',
         [signupBody.orgId],
@@ -91,6 +92,7 @@ describe('Phase 1: Orgs, OmniDimension mock provisioning, and Billing', () => {
         country: 'IN',
         currency: 'INR',
         ownerEmail: 'owner@acme.test',
+        ownerPhone: '+919876543210',
       };
       const signup = await app.inject({ method: 'POST', url: '/orgs/signup', payload });
       expect(signup.statusCode).toBe(201);

@@ -7,7 +7,7 @@ import type { OmniDimensionClient } from '../omnidimension/index.js';
 
 const buyMinutesSchema = z.object({
   orgId: z.string().min(1),
-  minutes: z.number().positive(),
+  minutes: z.number().int().positive(),
   amount: z.number().positive(),
 });
 
@@ -38,17 +38,18 @@ export function registerBillingRoutes(
       return reply.status(404).send({ error: 'Active organization not found' });
     }
 
-    const transfer = await deps.omni.transferCredits({
-      to_organization_id: org.omni_org_id,
+    await deps.omni.transferCredits({
+      to_organization_id: Number(org.omni_org_id),
       minutes,
       cost_per_min: Number(org.sell_rate),
     });
 
     const txId = `tx_${randomUUID().slice(0, 12)}`;
+    // The transfer response has no reference; OmniDimension only lists it in the credit ledger.
     await deps.db.query(
-      `INSERT INTO transactions (id, org_id, type, amount, minutes, omni_transfer_ref)
-       VALUES ($1, $2, 'minutes', $3, $4, $5)`,
-      [txId, orgId, amount, minutes, transfer.transfer_ref],
+      `INSERT INTO transactions (id, org_id, type, amount, minutes)
+       VALUES ($1, $2, 'minutes', $3, $4)`,
+      [txId, orgId, amount, minutes],
     );
 
     await deps.db.query(
@@ -56,7 +57,7 @@ export function registerBillingRoutes(
       [minutes, orgId],
     );
 
-    return reply.status(200).send({ txId, transferRef: transfer.transfer_ref, minutes });
+    return reply.status(200).send({ txId, minutes });
   });
 
   app.post('/billing/lines', async (request, reply) => {
@@ -79,19 +80,19 @@ export function registerBillingRoutes(
       });
     }
 
-    const orgRes = await deps.db.query<{ omni_user_id: string | null; lines_purchased: number }>(
-      `SELECT omni_user_id, lines_purchased FROM organizations WHERE id = $1`,
+    const orgRes = await deps.db.query<{ omni_org_id: string | null; lines_purchased: number }>(
+      `SELECT omni_org_id, lines_purchased FROM organizations WHERE id = $1`,
       [orgId],
     );
     const org = orgRes.rows[0];
-    if (!org || !org.omni_user_id) {
+    if (!org || !org.omni_org_id) {
       return reply.status(404).send({ error: 'Active organization not found' });
     }
 
     const newLimit = org.lines_purchased + lines;
     await deps.omni.setChildConcurrencyLimit({
-      user_id: org.omni_user_id,
-      concurrent_call_limit: newLimit,
+      child_organization_id: Number(org.omni_org_id),
+      new_limit: newLimit,
     });
 
     const txId = `tx_${randomUUID().slice(0, 12)}`;

@@ -11,7 +11,7 @@ const signupOrgSchema = z.object({
   country: z.enum(['IN', 'US']),
   currency: z.enum(['INR', 'USD']),
   ownerEmail: z.string().email(),
-  sellRate: z.number().positive().default(0.05),
+  ownerPhone: z.string().regex(/^\+[1-9]\d{7,14}$/, 'Use international format, e.g. +919876543210'),
 });
 
 export function registerOrgRoutes(
@@ -24,7 +24,8 @@ export function registerOrgRoutes(
       return reply.status(400).send({ error: 'Invalid input', details: parsed.error.flatten() });
     }
 
-    const { companyName, country, currency, ownerEmail, sellRate } = parsed.data;
+    const { companyName, country, currency, ownerEmail, ownerPhone } = parsed.data;
+    const sellRate = currency === 'INR' ? deps.config.SELL_RATE_INR : deps.config.SELL_RATE_USD;
     const orgId = `org_${randomUUID().slice(0, 12)}`;
     const userId = `usr_${randomUUID().slice(0, 12)}`;
 
@@ -36,8 +37,8 @@ export function registerOrgRoutes(
       );
 
       await tx.query(
-        `INSERT INTO users (id, org_id, email, role) VALUES ($1, $2, $3, 'owner')`,
-        [userId, orgId, ownerEmail],
+        `INSERT INTO users (id, org_id, email, phone, role) VALUES ($1, $2, $3, $4, 'owner')`,
+        [userId, orgId, ownerEmail, ownerPhone],
       );
 
       await tx.query('INSERT INTO provisioning_jobs (org_id) VALUES ($1)', [orgId]);
@@ -48,7 +49,9 @@ export function registerOrgRoutes(
         id: orgId,
         companyName,
         currency,
+        phone: ownerPhone,
         sellRate,
+        validityDays: deps.config.ACCOUNT_VALIDITY_DAYS,
         welcomeMinutes: deps.config.DEFAULT_WELCOME_MINUTES,
       });
 

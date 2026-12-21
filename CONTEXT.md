@@ -84,3 +84,15 @@ R2/
 - Verified with `npm test`, `npm run typecheck`, and a request to `/health` on a running server.
 - Added `npm run dev` as an alias for `dev:api`.
 - Known issue: npm 11.6.0 removes platform-specific packages from `package-lock.json` on `npm install`, which breaks `npm test`. npm 11.20.0 did not. Use `npm ci`, or upgrade npm.
+
+### 2026-12-21 — Match the OmniDimension API and fix signup
+
+**Author:** @mk-ctrl
+
+- Checked the adapter against OmniDimension's published OpenAPI spec. Fixed the base URL (`https://omnidim.io/api/v1`), the access-control and concurrency paths and bodies, integer IDs, and response shapes. A `success: false` response is now an error.
+- Signup requires `ownerPhone` (stored on `users`), because `users/add` requires a phone and a retry worker will need it.
+- The customer's price now comes from `SELL_RATE_INR` / `SELL_RATE_USD`, not from the signup request. The 0.05 defaults are placeholders. Optional `ACCOUNT_VALIDITY_DAYS` sets account expiry.
+- Minutes and welcome minutes must be whole numbers. Line purchases update the child organization's limit.
+- The transfer response has no reference, so `transactions.omni_transfer_ref` is left empty and `/billing/minutes` no longer returns `transferRef`.
+- Verified with `npm test` and `npm run typecheck` against mocks and a stubbed `fetch`. Not yet run against the live API.
+- Remaining: authentication, payment verification, duplicate-transfer protection (record the attempt, check the credit ledger before retrying), background retry worker, KYC and phone numbers.

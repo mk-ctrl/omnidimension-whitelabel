@@ -8,18 +8,24 @@ export async function provisionOrganization(
     id: string;
     companyName: string;
     currency: 'INR' | 'USD';
+    phone: string;
     sellRate: number;
     welcomeMinutes: number;
+    validityDays?: number;
   },
 ) {
   const child = await deps.omni.createChildUser({
     name: org.companyName,
     email: `${org.id}@mail.tringflow.com`,
+    phone: org.phone,
     password: randomUUID(),
     cost_per_min: org.sellRate,
     concurrent_call_limit: 0,
     user_currency: org.currency,
     welcome_minutes_to_credit: org.welcomeMinutes,
+    ...(org.validityDays && {
+      expiry_date: new Date(Date.now() + org.validityDays * 86_400_000).toISOString().slice(0, 10),
+    }),
   });
 
   await deps.omni.disableDashboardMenus(child.user_id);
