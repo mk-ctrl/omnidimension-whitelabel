@@ -35,7 +35,11 @@ export function registerAccountRoutes(app: FastifyInstance, deps: { db: DbClient
       'SELECT type, minutes, lines, created_at FROM transactions WHERE org_id = $1 ORDER BY created_at DESC LIMIT 20',
       [account.id],
     );
-    return { account: toAccount(account), history: history.rows };
+    return {
+      account: toAccount(account),
+      history: history.rows,
+      agent: Boolean(deps.config.OMNIDIMENSION_API_KEY),
+    };
   });
 
   app.get('/admin/overview', { preHandler: requireAdmin(deps.db) }, async () => {

@@ -46,6 +46,12 @@
       <p>Minutes available<strong id="minutes">0</strong></p>
       <p>Call lines<strong id="lines">0</strong></p>
     </div>
+    <div class="panel" id="agentBox" hidden>
+      <h2>Your voice agent</h2>
+      <p class="muted" id="callState"></p>
+      <p class="actions"><button id="talk">Talk to your agent</button></p>
+      <ul class="transcript" id="transcript" aria-live="polite"></ul>
+    </div>
     <div class="panel">
       <h2>Credit history</h2>
       <p class="muted" id="empty">Nothing added yet. Credits from Tringflow will show up here.</p>
@@ -54,9 +60,12 @@
   </div>
 </main>
 
+<script src="/vendor/omnidim.js"></script>
 <script>
   const $ = (id) => document.getElementById(id);
   let timer;
+  let call = null; // the live web call, if any
+  let starting = false;
 
   const say = (text, kind = '') => { $('note').textContent = text; $('note').className = 'note ' + kind; };
   const post = (url, body) => fetch(url, {
@@ -74,7 +83,15 @@
     clearTimeout(timer);
     const res = await fetch('/me');
     if (!res.ok) return false;
-    const { account, history } = await res.json();
+    const { account, history, agent } = await res.json();
+    $('agentBox').hidden = !agent;
+    if (!call && !starting) {
+      const ready = account.lines > 0 && account.minutes > 0;
+      $('talk').disabled = !ready;
+      $('talk').textContent = 'Talk to your agent';
+      if (!ready) $('callState').textContent = 'You need a call line and minutes before you can call.';
+      else if (!$('transcript').children.length) $('callState').textContent = 'Ready. Your browser will ask to use the microphone.';
+    }
     $('company').textContent = account.name;
     $('status').textContent = account.status === 'active' ? 'Account active' : 'Account is still being set up';
     $('minutes').textContent = account.minutes.toLocaleString('en-IN');
@@ -125,8 +142,55 @@
     submit(event.target, '/auth/login', Object.fromEntries(new FormData(event.target)), () => 'Wrong email or password.');
   });
 
+  // The agent's words arrive as a growing sentence, so keep updating the same line.
+  function addText({ role, text, final }) {
+    let line = $('transcript').lastElementChild;
+    const sameTurn = line && line.dataset.role === role
+      && (line.dataset.final !== 'true' || text.startsWith(line.dataset.text.trimEnd()));
+    if (!sameTurn) line = $('transcript').appendChild(document.createElement('li'));
+    Object.assign(line.dataset, { role, text, final });
+    line.textContent = `${role === 'agent' ? 'Agent' : 'You'}: ${text}`;
+  }
+
+  function endCall(message) {
+    call?.stop();
+    call = null;
+    $('talk').textContent = 'Talk to your agent';
+    $('callState').textContent = message;
+  }
+
+  $('talk').addEventListener('click', async () => {
+    if (call) return endCall('Call ended.');
+    starting = true;
+    $('talk').disabled = true;
+    $('callState').textContent = 'Connecting. The first call takes a few seconds longer.';
+    $('transcript').replaceChildren();
+    try {
+      const res = await post('/agent/session');
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error);
+      const session = new OmnidimensionClient.WebSession();
+      session.on('transcript', addText);
+      session.on('status', (status) => {
+        if (status.state === 'ended' && call === session) endCall('Call ended.');
+      });
+      await session.start({ wsUrl: data.wsUrl });
+      call = session;
+      $('callState').textContent = 'On call. Speak now.';
+      $('talk').textContent = 'End call';
+    } catch (err) {
+      $('callState').textContent = err.name === 'NotAllowedError'
+        ? 'Allow microphone access, then try again.'
+        : `${err.message}. Try again.`;
+    }
+    starting = false;
+    $('talk').disabled = false;
+  });
+
   $('logout').addEventListener('click', async () => {
     clearTimeout(timer);
+    endCall('');
+    $('transcript').replaceChildren();
     await post('/auth/logout');
     say('');
     show('loginBox');

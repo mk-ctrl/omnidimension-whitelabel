@@ -47,6 +47,10 @@ describe('Logins', () => {
       expect(me.account).toMatchObject({ name: 'Acme Voice', minutes: 510, lines: 4 });
       expect(me.history).toHaveLength(2);
 
+      // No API key here, so a call is refused and nothing is sent to the provider.
+      expect((await post('/agent/session', {})).statusCode).toBe(401);
+      expect((await post('/agent/session', {}, customer)).statusCode).toBe(503);
+
       const stored = await db.query<{ password_hash: string }>('SELECT password_hash FROM users');
       expect(stored.rows[0]?.password_hash).not.toContain(signup.password);
 

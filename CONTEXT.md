@@ -117,3 +117,14 @@ R2/
 - Admin login comes from `ADMIN_EMAIL` / `ADMIN_PASSWORD`. A built-in demo admin exists only in mock mode outside production.
 - Verified with `npm test`, `npm run typecheck` and a browser click-through of both sides.
 - Remaining: login rate limiting, password reset, email verification, and login or bot protection on `/orgs/signup`.
+
+### 2026-12-21 — Voice agent web calls in the demo
+
+**Author:** @mk-ctrl
+
+- A customer with a call line and minutes can talk to a real voice agent from their dashboard (`src/routes/agent.ts`). The server creates one agent per company name and a one-time call session; the API key stays on the server.
+- Added `@omnidim-ai/client` 0.1.0 for the browser audio, served from `node_modules` without a build step.
+- With `OMNIDIMENSION_MOCK=true` and a key set, only the agent is real: accounts and credits stay mocked, and a call does not reduce the customer's demo minutes. It does spend the real account's balance.
+- In demo mode with a real key the server listens on `localhost` only, because of the built-in admin password.
+- Verified with `npm test`, `npm run typecheck`, and one short live call from headless Edge with a fake microphone (greeting received). Two-way speech has not been checked by a person.
+- Remaining: per-customer agents under real child accounts, call logs, usage deduction, phone numbers and KYC.
