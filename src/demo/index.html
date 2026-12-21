@@ -4,217 +4,135 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tringflow</title>
-<style>
-  :root {
-    --page: #eef1f5; --surface: #fff; --ink: #14213d; --muted: #55617a;
-    --rule: #d3d9e3; --blue: #1f55e0; --ok: #0f6b4c; --bad: #a8231c;
-    --display: Bahnschrift, "DIN Alternate", "Segoe UI", sans-serif;
-  }
-  * { box-sizing: border-box; margin: 0; }
-  body { background: var(--page); color: var(--ink); font: 16px/1.5 "Segoe UI", system-ui, sans-serif; }
-  .wrap { max-width: 1040px; margin: 0 auto; padding: 0 24px; }
-  header { background: var(--ink); color: #fff; }
-  header .wrap { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding-block: 16px; }
-  .brand { font: 600 26px var(--display); }
-  header p { color: #b9c3da; font-size: 14px; }
-  h1 { font: 600 34px/1.15 var(--display); margin: 40px 0 6px; }
-  .lede { color: var(--muted); max-width: 60ch; }
-  main { display: grid; grid-template-columns: 1fr 300px; gap: 32px; align-items: start; margin-top: 28px; }
-  ol { list-style: none; padding: 0; background: var(--surface); border: 1px solid var(--rule); border-radius: 10px; counter-reset: step; }
-  li { counter-increment: step; padding: 24px 28px 26px 72px; position: relative; }
-  li + li { border-top: 1px solid var(--rule); }
-  li::before { content: counter(step); position: absolute; left: 26px; top: 22px; font: 600 24px var(--display); color: var(--blue); }
-  li.locked::before, li.locked h2 { color: #667085; }
-  h2 { font: 600 21px var(--display); margin-bottom: 4px; }
-  li > p { color: var(--muted); margin-bottom: 14px; }
-  .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 16px; }
-  label { display: block; font-size: 14px; color: var(--muted); }
-  input, select { display: block; width: 100%; margin-top: 4px; padding: 9px 11px; font: inherit; color: var(--ink); background: var(--surface); border: 1px solid #b9c1d0; border-radius: 6px; }
-  .row { display: flex; flex-wrap: wrap; gap: 10px; }
-  button { font: 600 15px "Segoe UI", system-ui, sans-serif; padding: 10px 18px; border-radius: 6px; border: 1px solid var(--blue); background: var(--blue); color: #fff; cursor: pointer; }
-  button.quiet { background: var(--surface); color: var(--blue); }
-  button:disabled { border-color: var(--rule); background: #e7eaf0; color: #8b95a9; cursor: not-allowed; }
-  :focus-visible { outline: 3px solid #f2a900; outline-offset: 2px; }
-  .note { min-height: 24px; margin-top: 12px; font-size: 15px; }
-  .note.ok { color: var(--ok); } .note.bad { color: var(--bad); }
-  aside { position: sticky; top: 20px; border-top: 4px solid var(--ink); background: var(--surface); padding: 20px 22px; }
-  aside h2 { overflow-wrap: anywhere; }
-  .status { color: var(--muted); font-size: 14px; }
-  .status.active { color: var(--ok); font-weight: 600; }
-  dl { margin-top: 18px; }
-  dt { font-size: 14px; color: var(--muted); border-top: 1px solid var(--rule); padding-top: 12px; }
-  dd { font: 600 40px/1.2 var(--display); font-variant-numeric: tabular-nums; margin-bottom: 14px; }
-  section { margin: 32px 0 48px; }
-  .poolhead { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; align-items: baseline; }
-  .cells { display: flex; gap: 3px; margin: 12px 0 10px; }
-  .cells i { flex: 1; height: 34px; border-radius: 2px; background: var(--surface); box-shadow: inset 0 0 0 1px #b9c1d0; transition: background-color .35s; }
-  .cells i.other { background: var(--ink); box-shadow: none; }
-  .cells i.mine { background: var(--blue); box-shadow: none; }
-  .key { display: flex; flex-wrap: wrap; gap: 20px; font-size: 14px; color: var(--muted); }
-  .key span::before { content: ""; display: inline-block; width: 10px; height: 14px; margin-right: 6px; vertical-align: -2px; background: var(--surface); box-shadow: inset 0 0 0 1px #b9c1d0; }
-  .key .k-mine::before { background: var(--blue); box-shadow: none; }
-  .key .k-other::before { background: var(--ink); box-shadow: none; }
-  @media (max-width: 760px) {
-    main { grid-template-columns: 1fr; }
-    aside { position: static; order: -1; }
-    .fields { grid-template-columns: 1fr; }
-    .cells { flex-wrap: wrap; } .cells i { flex: 0 0 calc(10% - 3px); height: 20px; }
-  }
-  @media (prefers-reduced-motion: reduce) { .cells i { transition: none; } }
-</style>
+<link rel="stylesheet" href="/style.css">
 </head>
 <body>
 <header><div class="wrap">
   <span class="brand">Tringflow</span>
-  <p>Prototype. No real calls or payments.</p>
+  <button id="logout" hidden>Log out</button>
 </div></header>
 
-<div class="wrap">
-  <h1>Set up voice AI for your business</h1>
-  <p class="lede">Create an account, add calling minutes, and choose how many calls can run at once.</p>
+<main class="wrap">
+  <div class="panel auth" id="signupBox" hidden>
+    <h1>Create your account</h1>
+    <p class="muted">Voice AI calling for your business.</p>
+    <form id="signup">
+      <label>Company name<input name="companyName" required></label>
+      <label>Country<select name="country"><option value="IN">India</option><option value="US">United States</option></select></label>
+      <label>Work email<input name="ownerEmail" type="email" required autocomplete="email"></label>
+      <label>Phone, with country code<input name="ownerPhone" type="tel" required pattern="\+[1-9][0-9]{7,14}" placeholder="+919876543210"></label>
+      <label>Password, 8 characters or more<input name="password" type="password" required minlength="8" autocomplete="new-password"></label>
+      <button>Create account</button>
+    </form>
+    <p class="switch">Already registered? <button class="link" data-show="loginBox">Log in</button></p>
+  </div>
 
-  <main>
-    <ol>
-      <li id="step1">
-        <h2>Create your account</h2>
-        <p>New accounts start with free minutes.</p>
-        <form id="signup">
-          <div class="fields">
-            <label>Company name<input name="companyName" required value="Acme Clinics"></label>
-            <label>Country<select name="country"><option value="IN">India</option><option value="US">United States</option></select></label>
-            <label>Work email<input name="ownerEmail" type="email" required></label>
-            <label>Phone, with country code<input name="ownerPhone" type="tel" required pattern="\+[1-9][0-9]{7,14}" value="+919876543210"></label>
-          </div>
-          <button>Create account</button>
-        </form>
-        <div class="note" id="note1" role="status"></div>
-      </li>
-      <li id="step2" class="locked">
-        <h2>Add minutes</h2>
-        <p>Minutes are used up as your agents talk.</p>
-        <div class="row">
-          <button class="quiet" data-minutes="100" disabled>Add 100 minutes</button>
-          <button class="quiet" data-minutes="500" disabled>Add 500 minutes</button>
-          <button class="quiet" data-minutes="1000" disabled>Add 1,000 minutes</button>
-        </div>
-        <div class="note" id="note2" role="status"></div>
-      </li>
-      <li id="step3" class="locked">
-        <h2>Buy call lines</h2>
-        <p>Each line carries one live call at a time.</p>
-        <div class="row">
-          <button class="quiet" data-lines="2" disabled>Buy 2 lines</button>
-          <button class="quiet" data-lines="10" disabled>Buy 10 lines</button>
-          <button class="quiet" data-lines="over" disabled>Ask for more than is left</button>
-        </div>
-        <div class="note" id="note3" role="status"></div>
-      </li>
-    </ol>
+  <div class="panel auth" id="loginBox" hidden>
+    <h1>Log in</h1>
+    <form id="login">
+      <label>Email<input name="email" type="email" required autocomplete="email"></label>
+      <label>Password<input name="password" type="password" required autocomplete="current-password"></label>
+      <button>Log in</button>
+    </form>
+    <p class="switch">New here? <button class="link" data-show="signupBox">Create an account</button></p>
+  </div>
 
-    <aside aria-live="polite">
-      <h2 id="company">Your account</h2>
-      <p class="status" id="status">Not created yet</p>
-      <dl>
-        <dt>Minutes available</dt><dd id="minutes">0</dd>
-        <dt>Call lines</dt><dd id="lines">0</dd>
-      </dl>
-    </aside>
-  </main>
+  <p class="note" id="note" role="status"></p>
 
-  <section>
-    <div class="poolhead">
-      <h2>Tringflow's shared call lines</h2>
-      <p id="poolText"></p>
+  <div id="dashboard" hidden>
+    <h1 id="company"></h1>
+    <p class="muted" id="status"></p>
+    <div class="panel figures">
+      <p>Minutes available<strong id="minutes">0</strong></p>
+      <p>Call lines<strong id="lines">0</strong></p>
     </div>
-    <div class="cells" id="cells" aria-hidden="true"></div>
-    <div class="key">
-      <span class="k-mine">This customer</span><span class="k-other">Other customers</span><span>Free</span>
-      <p>Shown for this meeting. Customers would not see it.</p>
+    <div class="panel">
+      <h2>Credit history</h2>
+      <p class="muted" id="empty">Nothing added yet. Credits from Tringflow will show up here.</p>
+      <table><tbody id="history"></tbody></table>
     </div>
-  </section>
-</div>
+  </div>
+</main>
 
 <script>
   const $ = (id) => document.getElementById(id);
-  let orgId = null;
-  let free = 0;
-  $('signup').ownerEmail.value = `owner${Date.now() % 100000}@acme.test`;
+  let timer;
 
-  const say = (step, text, kind) => {
-    $('note' + step).textContent = text;
-    $('note' + step).className = 'note ' + kind;
-  };
+  const say = (text, kind = '') => { $('note').textContent = text; $('note').className = 'note ' + kind; };
+  const post = (url, body) => fetch(url, {
+    method: 'POST',
+    ...(body && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+  });
 
-  async function post(url, body) {
-    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    return { ok: res.ok, status: res.status, data: await res.json() };
+  function show(id) {
+    for (const box of ['signupBox', 'loginBox', 'dashboard']) $(box).hidden = box !== id;
+    $('logout').hidden = id !== 'dashboard';
   }
 
-  async function refresh() {
-    const { pool, account } = await (await fetch('/demo/state?orgId=' + encodeURIComponent(orgId ?? ''))).json();
-    const mine = account?.lines ?? 0;
-    const others = pool.sold - mine;
-    free = pool.size - pool.sold;
-    $('minutes').textContent = (account?.minutes ?? 0).toLocaleString('en-IN');
-    $('lines').textContent = mine;
-    $('poolText').textContent = `${pool.sold} of ${pool.size} sold, ${free} free`;
-    $('cells').replaceChildren(...Array.from({ length: pool.size }, (_, i) => {
-      const cell = document.createElement('i');
-      cell.className = i < others ? 'other' : i < pool.sold ? 'mine' : '';
-      return cell;
+  // Loads the dashboard, and keeps it fresh so credits from the admin appear on their own.
+  async function load() {
+    clearTimeout(timer);
+    const res = await fetch('/me');
+    if (!res.ok) return false;
+    const { account, history } = await res.json();
+    $('company').textContent = account.name;
+    $('status').textContent = account.status === 'active' ? 'Account active' : 'Account is still being set up';
+    $('minutes').textContent = account.minutes.toLocaleString('en-IN');
+    $('lines').textContent = account.lines;
+    $('empty').hidden = history.length > 0;
+    $('history').replaceChildren(...history.map((item) => {
+      const row = document.createElement('tr');
+      const what = item.type === 'lines'
+        ? `${item.lines} call lines added`
+        : `${Number(item.minutes).toLocaleString('en-IN')} minutes added`;
+      const when = new Date(item.created_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
+      for (const text of [what, when]) row.insertCell().textContent = text;
+      return row;
     }));
+    show('dashboard');
+    timer = setTimeout(() => load().catch(() => {}), 3000);
+    return true;
   }
 
-  // Runs one action with its button disabled, and reports a lost server.
-  async function run(step, button, action) {
+  for (const link of document.querySelectorAll('[data-show]')) {
+    link.addEventListener('click', () => { say(''); show(link.dataset.show); });
+  }
+
+  async function submit(form, url, body, failure) {
+    const button = form.querySelector('button');
     button.disabled = true;
-    try { await action(); await refresh(); }
-    catch { say(step, 'Could not reach the server. Check that it is running, then try again.', 'bad'); }
+    say('');
+    try {
+      const res = await post(url, body);
+      if (!res.ok) say(failure(res.status), 'bad');
+      else { form.reset(); await load(); }
+    } catch {
+      say('Could not reach the server. Check that it is running, then try again.', 'bad');
+    }
     button.disabled = false;
   }
 
   $('signup').addEventListener('submit', (event) => {
     event.preventDefault();
-    const form = event.target;
-    const body = Object.fromEntries(new FormData(form));
+    const body = Object.fromEntries(new FormData(event.target));
     body.currency = body.country === 'IN' ? 'INR' : 'USD';
-    const button = form.querySelector('button');
-    run(1, button, async () => {
-      const { ok, status, data } = await post('/orgs/signup', body);
-      if (!ok) return say(1, status === 409 ? 'That email already has an account. Use another one.' : 'Check the details and try again.', 'bad');
-      orgId = data.orgId;
-      const active = data.status === 'active';
-      $('company').textContent = body.companyName;
-      $('status').textContent = active ? 'Active' : 'Setting up';
-      $('status').className = 'status' + (active ? ' active' : '');
-      say(1, active ? 'Account created.' : 'Account saved. Setup is still in progress.', 'ok');
-      if (!active) return;
-      for (const el of document.querySelectorAll('[data-minutes], [data-lines]')) el.disabled = false;
-      $('step2').classList.remove('locked');
-      $('step3').classList.remove('locked');
-    });
+    submit(event.target, '/orgs/signup', body, (status) =>
+      status === 409 ? 'That email already has an account. Log in instead.' : 'Check the details and try again.');
   });
 
-  for (const button of document.querySelectorAll('[data-minutes]')) {
-    button.addEventListener('click', () => run(2, button, async () => {
-      const minutes = Number(button.dataset.minutes);
-      // No prices are agreed yet, so the recorded amount is a placeholder.
-      const { ok } = await post('/billing/minutes', { orgId, minutes, amount: minutes });
-      say(2, ok ? `${minutes.toLocaleString('en-IN')} minutes added.` : 'The minutes were not added.', ok ? 'ok' : 'bad');
-    }));
-  }
+  $('login').addEventListener('submit', (event) => {
+    event.preventDefault();
+    submit(event.target, '/auth/login', Object.fromEntries(new FormData(event.target)), () => 'Wrong email or password.');
+  });
 
-  for (const button of document.querySelectorAll('[data-lines]')) {
-    button.addEventListener('click', () => run(3, button, async () => {
-      const lines = button.dataset.lines === 'over' ? free + 1 : Number(button.dataset.lines);
-      const { ok, status, data } = await post('/billing/lines', { orgId, lines, amount: lines });
-      if (ok) say(3, `${lines} lines added.`, 'ok');
-      else if (status === 409) say(3, `Refused: you asked for ${lines} lines and only ${data.available} are free.`, 'bad');
-      else say(3, 'The lines were not added.', 'bad');
-    }));
-  }
+  $('logout').addEventListener('click', async () => {
+    clearTimeout(timer);
+    await post('/auth/logout');
+    say('');
+    show('loginBox');
+  });
 
-  refresh();
+  load().then((loggedIn) => loggedIn || show('signupBox')).catch(() => show('signupBox'));
 </script>
 </body>
 </html>

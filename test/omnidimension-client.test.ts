@@ -52,6 +52,7 @@ describe('Signup', () => {
     currency: 'USD',
     ownerEmail: 'owner@acme.test',
     ownerPhone: '+15551234567',
+    password: 'customer-pass',
   };
 
   it('sends phone, server-side price and expiry, ignoring a price from the caller', async () => {
@@ -87,19 +88,6 @@ describe('Signup', () => {
       expect(noPhone.statusCode).toBe(400);
     } finally {
       await app.close();
-    }
-  });
-});
-
-describe('Demo page', () => {
-  it('is served in mock mode and hidden in production', async () => {
-    for (const [NODE_ENV, expected] of [['test', 200], ['production', 404]] as const) {
-      const { app } = await buildApp({ config: loadConfig({ NODE_ENV, OMNIDIMENSION_MOCK: 'true' }) });
-      try {
-        expect((await app.inject({ method: 'GET', url: '/' })).statusCode).toBe(expected);
-      } finally {
-        await app.close();
-      }
     }
   });
 });

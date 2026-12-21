@@ -106,3 +106,14 @@ R2/
 - A duplicate signup email now returns 409 instead of 500.
 - Verified with `npm test`, `npm run typecheck`, and a click-through in headless Edge at 1280px and 390px.
 - This is a prototype, not the planned React frontend.
+
+### 2026-12-21 — Customer and admin logins
+
+**Author:** @mk-ctrl
+
+- Customers sign up with a password, log in, and see minutes, call lines and credit history at `/`. An admin logs in at `/admin` and gives minutes and lines.
+- `/billing/minutes` and `/billing/lines` now require an admin session. `amount` defaults to 0 for a free grant.
+- Passwords are hashed with scrypt. Sessions are stored in the database and sent as HttpOnly, SameSite=Strict cookies, with a separate cookie per role. No new dependencies.
+- Admin login comes from `ADMIN_EMAIL` / `ADMIN_PASSWORD`. A built-in demo admin exists only in mock mode outside production.
+- Verified with `npm test`, `npm run typecheck` and a browser click-through of both sides.
+- Remaining: login rate limiting, password reset, email verification, and login or bot protection on `/orgs/signup`.

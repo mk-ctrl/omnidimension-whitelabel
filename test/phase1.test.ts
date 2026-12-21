@@ -27,6 +27,7 @@ describe('Phase 1: Orgs, OmniDimension mock provisioning, and Billing', () => {
           currency: 'INR',
           ownerEmail: 'owner@acme.test',
           ownerPhone: '+919876543210',
+          password: 'customer-pass',
         },
       });
 
@@ -41,7 +42,15 @@ describe('Phase 1: Orgs, OmniDimension mock provisioning, and Billing', () => {
       );
       expect(job.rows[0]?.completed_at).toBeTruthy();
 
+      const login = await app.inject({
+        method: 'POST',
+        url: '/auth/admin/login',
+        payload: { email: 'admin@tringflow.com', password: 'tringflow-demo' },
+      });
+      const cookie = String(login.headers['set-cookie']).split(';')[0]!;
+
       const buyMinutes = await app.inject({
+        headers: { cookie },
         method: 'POST',
         url: '/billing/minutes',
         payload: {
@@ -54,6 +63,7 @@ describe('Phase 1: Orgs, OmniDimension mock provisioning, and Billing', () => {
       expect(buyMinutes.json().minutes).toBe(1000);
 
       const buyLinesOk = await app.inject({
+        headers: { cookie },
         method: 'POST',
         url: '/billing/lines',
         payload: {
@@ -66,6 +76,7 @@ describe('Phase 1: Orgs, OmniDimension mock provisioning, and Billing', () => {
       expect(buyLinesOk.json().linesPurchased).toBe(3);
 
       const buyLinesOversell = await app.inject({
+        headers: { cookie },
         method: 'POST',
         url: '/billing/lines',
         payload: {
@@ -93,6 +104,7 @@ describe('Phase 1: Orgs, OmniDimension mock provisioning, and Billing', () => {
         currency: 'INR',
         ownerEmail: 'owner@acme.test',
         ownerPhone: '+919876543210',
+        password: 'customer-pass',
       };
       const signup = await app.inject({ method: 'POST', url: '/orgs/signup', payload });
       expect(signup.statusCode).toBe(201);

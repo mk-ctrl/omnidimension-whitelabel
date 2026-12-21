@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tringflow admin</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header><div class="wrap">
+  <span class="brand">Tringflow admin</span>
+  <button id="logout" hidden>Log out</button>
+</div></header>
+
+<main class="wrap">
+  <div class="panel auth" id="loginBox" hidden>
+    <h1>Admin log in</h1>
+    <form id="login">
+      <label>Email<input name="email" type="email" required autocomplete="username"></label>
+      <label>Password<input name="password" type="password" required autocomplete="current-password"></label>
+      <button>Log in</button>
+    </form>
+  </div>
+
+  <p class="note" id="note" role="status"></p>
+
+  <div id="dashboard" hidden>
+    <h1>Customers</h1>
+    <div class="panel">
+      <h2>Shared call lines</h2>
+      <p class="muted" id="poolText"></p>
+      <div class="cells" id="cells" aria-hidden="true"></div>
+    </div>
+    <div class="panel">
+      <p class="muted" id="empty">No customers yet. They appear here after signing up.</p>
+      <div class="scroll"><table id="table">
+        <thead><tr><th>Customer</th><th>Minutes</th><th>Lines</th><th>Give minutes</th><th>Give lines</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table></div>
+    </div>
+  </div>
+</main>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const known = new Map(); // orgId -> table row, so typing is not lost when the list refreshes
+  let timer;
+
+  const say = (text, kind = '') => { $('note').textContent = text; $('note').className = 'note ' + kind; };
+  const post = (url, body) => fetch(url, {
+    method: 'POST',
+    ...(body && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+  });
+
+  function show(id) {
+    for (const box of ['loginBox', 'dashboard']) $(box).hidden = box !== id;
+    $('logout').hidden = id !== 'dashboard';
+  }
+
+  function giveForm(customer, kind, label) {
+    const form = document.createElement('form');
+    const input = Object.assign(document.createElement('input'), { type: 'number', min: 1, step: 1, required: true });
+    input.setAttribute('aria-label', `${label} for ${customer.name}`);
+    const button = Object.assign(document.createElement('button'), { textContent: 'Give' });
+    form.append(input, button);
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const count = Number(input.value);
+      button.disabled = true;
+      try {
+        const res = await post(`/billing/${kind}`, { orgId: customer.orgId, [kind]: count });
+        const data = await res.json();
+        if (res.ok) { say(`Gave ${count.toLocaleString('en-IN')} ${kind} to ${customer.name}.`, 'ok'); input.value = ''; }
+        else if (res.status === 409) say(`Not given: only ${data.available} lines are free.`, 'bad');
+        else if (res.status === 401) say('Your session ended. Log in again.', 'bad');
+        else say(`The ${kind} were not given.`, 'bad');
+        await load();
+      } catch {
+        say('Could not reach the server.', 'bad');
+      }
+      button.disabled = false;
+    });
+    return form;
+  }
+
+  function makeRow(customer) {
+    const row = document.createElement('tr');
+    row.insertCell().append(customer.name, Object.assign(document.createElement('small'), { textContent: customer.email }));
+    row.insertCell().className = 'num';
+    row.insertCell().className = 'num';
+    row.insertCell().append(giveForm(customer, 'minutes', 'Minutes'));
+    row.insertCell().append(giveForm(customer, 'lines', 'Lines'));
+    return row;
+  }
+
+  async function load() {
+    clearTimeout(timer);
+    const res = await fetch('/admin/overview');
+    if (!res.ok) { show('loginBox'); return; }
+    const { pool, customers } = await res.json();
+    $('poolText').textContent = `${pool.sold} of ${pool.size} given out, ${pool.size - pool.sold} free`;
+    $('cells').replaceChildren(...Array.from({ length: pool.size }, (_, i) =>
+      Object.assign(document.createElement('i'), { className: i < pool.sold ? 'sold' : '' })));
+    $('empty').hidden = customers.length > 0;
+    $('table').hidden = customers.length === 0;
+    for (const customer of [...customers].reverse()) {
+      if (!known.has(customer.orgId)) {
+        known.set(customer.orgId, makeRow(customer));
+        $('rows').prepend(known.get(customer.orgId));
+      }
+      const { cells } = known.get(customer.orgId);
+      cells[1].textContent = customer.minutes.toLocaleString('en-IN');
+      cells[2].textContent = customer.lines;
+    }
+    show('dashboard');
+    timer = setTimeout(() => load().catch(() => {}), 3000);
+  }
+
+  $('login').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    say('');
+    const res = await post('/auth/admin/login', Object.fromEntries(new FormData(event.target)));
+    if (!res.ok) return say('Wrong email or password.', 'bad');
+    event.target.reset();
+    await load();
+  });
+
+  $('logout').addEventListener('click', async () => {
+    clearTimeout(timer);
+    await post('/auth/admin/logout');
+    say('');
+    show('loginBox');
+  });
+
+  load().catch(() => show('loginBox'));
+</script>
+</body>
+</html>

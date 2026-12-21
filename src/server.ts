@@ -1,8 +1,11 @@
 import { pathToFileURL } from 'node:url';
 import Fastify from 'fastify';
+import { isDemoMode } from './auth.js';
 import { loadConfig, type AppConfig } from './config.js';
 import { createDbClient, type DbClient } from './db/client.js';
 import { createOmniDimensionClient, type OmniDimensionClient } from './omnidimension/index.js';
+import { registerAccountRoutes } from './routes/accounts.js';
+import { registerAuthRoutes } from './routes/auth.js';
 import { registerBillingRoutes } from './routes/billing.js';
 import { registerDemoRoutes } from './routes/demo.js';
 import { registerHealthRoutes } from './routes/health.js';
@@ -22,9 +25,10 @@ export async function buildApp(overrides?: {
   registerHealthRoutes(app);
   registerOrgRoutes(app, { db, omni, config });
   registerBillingRoutes(app, { db, omni, config });
-  const mock = config.OMNIDIMENSION_MOCK || !config.OMNIDIMENSION_API_KEY;
-  if (mock && config.NODE_ENV !== 'production') {
-    registerDemoRoutes(app, { db, config });
+  registerAuthRoutes(app, { db, config });
+  registerAccountRoutes(app, { db, config });
+  if (isDemoMode(config)) {
+    registerDemoRoutes(app);
   }
 
   app.addHook('onClose', async () => {
