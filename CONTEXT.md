@@ -139,3 +139,12 @@ R2/
 - Moved crediting logic into `src/credits.ts`, shared by admin grants and checkout.
 - Verified with `npm test`, `npm run typecheck` and a browser click-through of the purchase.
 - Remaining before real payments: a gateway (Razorpay/Stripe) with verified webhooks, crediting only after confirmation, proper tax invoices, and duplicate-order protection.
+
+### 2026-12-21 — Customer-written agent instructions
+
+**Author:** @mk-ctrl
+
+- Customers edit their agent's greeting and instructions on the dashboard. They are stored on `organizations` and applied when the next call starts, through agent create or update.
+- Each customer now has their own agent, named with a hash of the owner's email. Before, two companies with the same name would have shared one.
+- Verified with `npm test`, `npm run typecheck`, and against the live API: create, update and replaced instructions, with no call placed.
+- Remaining: knowledge base uploads, voice and language choice, and removing unused demo agents.

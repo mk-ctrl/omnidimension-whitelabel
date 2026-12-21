@@ -41,7 +41,7 @@ h2 { font: 600 21px var(--display); margin-bottom: 10px; }
 .auth { max-width: 440px; margin: 48px auto 0; }
 .auth h1 { margin: 0 0 4px; }
 label { display: block; font-size: 14px; color: var(--muted); margin-top: 12px; }
-input, select { display: block; width: 100%; margin-top: 4px; padding: 9px 11px; font: inherit; color: var(--ink); background: var(--surface); border: 1px solid #b9c1d0; border-radius: 6px; }
+input, select, textarea { display: block; width: 100%; margin-top: 4px; padding: 9px 11px; font: inherit; color: var(--ink); background: var(--surface); border: 1px solid #b9c1d0; border-radius: 6px; }
 button { font: 600 15px "Segoe UI", system-ui, sans-serif; padding: 9px 16px; border-radius: 6px; border: 1px solid var(--blue); background: var(--blue); color: #fff; cursor: pointer; }
 button.link { border: 0; background: none; color: var(--blue); padding: 0; text-decoration: underline; }
 button:disabled { opacity: .5; cursor: wait; }
@@ -54,7 +54,9 @@ button:disabled { opacity: .5; cursor: wait; }
 .figures { display: flex; flex-wrap: wrap; gap: 56px; }
 .figures p { color: var(--muted); font-size: 14px; }
 .figures strong { display: block; font: 600 44px/1.2 var(--display); color: var(--ink); font-variant-numeric: tabular-nums; }
+textarea { resize: vertical; }
 .actions { margin-top: 14px; }
+.saved { margin-left: 10px; font-size: 14px; color: var(--muted); }
 .transcript { list-style: none; padding: 0; margin-top: 12px; }
 .transcript li { padding: 8px 0; border-top: 1px solid var(--rule); }
 .scroll { overflow-x: auto; }

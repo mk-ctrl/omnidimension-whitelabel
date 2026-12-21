@@ -58,6 +58,13 @@
         <p class="actions"><button id="talk">Talk to your agent</button></p>
         <ul class="transcript" id="transcript" aria-live="polite"></ul>
       </div>
+      <form class="panel" id="agentSetup" hidden>
+        <h2>Agent instructions</h2>
+        <p class="muted">Tell your agent how to answer. Include opening hours, services and prices. Changes apply from the next call.</p>
+        <label>Greeting<input name="greeting" required maxlength="300"></label>
+        <label>Instructions<textarea name="instructions" rows="9" required maxlength="4000"></textarea></label>
+        <p class="actions"><button>Save instructions</button> <span class="saved" id="saved" role="status"></span></p>
+      </form>
       <div class="panel">
         <h2>Payments and credits</h2>
         <p class="muted" id="empty">Nothing yet. Your purchases will show up here.</p>
@@ -115,6 +122,7 @@
   let call = null; // the live web call, if any
   let starting = false;
   let catalog = null;
+  let setupLoaded = false; // load the form once, so refreshes never overwrite typing
   let order = { pack: 'growth', lines: 0 };
 
   const say = (text, kind = '') => { $('note').textContent = text; $('note').className = 'note ' + kind; };
@@ -153,6 +161,16 @@
     if (!res.ok) return false;
     const { account, history, agent } = await res.json();
     $('agentBox').hidden = !agent;
+    $('agentSetup').hidden = !agent;
+    if (agent && !setupLoaded) {
+      const setup = await fetch('/agent/settings');
+      if (setup.ok) {
+        const { greeting, instructions } = await setup.json();
+        $('agentSetup').elements.greeting.value = greeting;
+        $('agentSetup').elements.instructions.value = instructions;
+        setupLoaded = true;
+      }
+    }
     if (!call && !starting) {
       const ready = account.lines > 0 && account.minutes > 0;
       $('talk').disabled = !ready;
@@ -318,6 +336,17 @@
     $('callState').textContent = message;
   }
 
+  $('agentSetup').addEventListener('input', () => { $('saved').textContent = 'Not saved yet'; });
+  $('agentSetup').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const res = await fetch('/agent/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(Object.fromEntries(new FormData(event.target))),
+    }).catch(() => null);
+    $('saved').textContent = res?.ok ? 'Saved. Your next call will use this.' : 'Not saved. Try again.';
+  });
+
   $('talk').addEventListener('click', async () => {
     if (call) return endCall('Call ended.');
     starting = true;
@@ -351,6 +380,8 @@
     endCall('');
     $('transcript').replaceChildren();
     order = { pack: 'growth', lines: 0 };
+    setupLoaded = false;
+    $('saved').textContent = '';
     await post('/auth/logout');
     say('');
     show('loginBox');
