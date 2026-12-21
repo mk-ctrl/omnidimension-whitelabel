@@ -36,17 +36,21 @@ R2/
 │   │   └── schema.sql          # Core tables (orgs, users, transactions, audit_log, etc.)
 │   ├── omnidimension/
 │   │   ├── types.ts            # Typed request/response contracts
+│   │   ├── agent-contracts.ts  # Provider agent and call payload validation/mapping
 │   │   ├── client.ts           # OmniDimensionClient interface + HTTP & Mock implementations
 │   │   ├── provision.ts        # Reusable organization provisioning operation
 │   │   ├── worker.ts           # PostgreSQL job claiming, lease renewal, and retries
 │   │   └── index.ts            # Factory selecting HTTP vs Mock based on env
 │   └── routes/
+│       ├── agents.ts           # Tenant-scoped agent CRUD and test calls
 │       ├── auth.ts             # Login, refresh, logout, identity and invitation acceptance
 │       ├── health.ts           # GET /health
 │       ├── orgs.ts             # Stage 1: Signup & org setup + child provisioning
 │       └── billing.ts          # Stage 3: Minute transfers & call line (concurrency) updates
 └── test/
+    ├── agents.test.ts          # Agent lifecycle, tenant isolation and call deduplication
     ├── auth.test.ts            # Authentication, token rotation, membership and tenant isolation
+    ├── omnidimension-agents.test.ts # HTTP adapter contract tests
     └── phase1.test.ts          # Org setup, background provisioning and billing/oversell guard
 ```
 
@@ -54,7 +58,8 @@ R2/
 - **Phase 1 (Base):** Scaffolding project config, DB schema, `OmniDimensionClient` adapter (with mock mode for running without a live master key), and Stage 1/3 core routes.
 - **Provisioning reliability:** Signup atomically creates the organization, owner, and job, then returns `201` with `provisioning`. A background worker claims jobs using row locks, maintains a renewable lease and retries with backoff and jitter. `GET /orgs/:orgId/status` reports `provisioning`, `active`, or `provisioning_failed` for the provisioning lifecycle.
 - **Authentication and tenant access:** Signup requires an owner password and creates a session. Users log in with email and password, authenticate using bearer access tokens, rotate refresh tokens, and log out. Organization and billing endpoints enforce the authenticated organization. Owners can invite additional owners or editors with independent credentials; both roles share the same customer organization.
-- **Next:** Build the login/team frontend, add verified email delivery and credential recovery, and operational recovery for exhausted provisioning jobs. Validate the real reseller API, integrate payment webhooks, and build Phase 2 (Agents & test calls).
+- **Agent management:** Owners and editors of active organizations can create, list, view, update and delete voice agents and dispatch telephone test calls through Tringflow's authenticated API. The backend selects the matching child account, and the provider holds the agent configuration. PostgreSQL records test call reservations and dispatch outcomes.
+- **Next:** Build the Tringflow login/team and agent-management frontend, validate the live reseller integration, add verified email delivery and credential recovery, operational recovery for exhausted provisioning jobs, payment webhooks, and post-call usage reconciliation.
 
 ### Authentication and team API
 
@@ -73,6 +78,34 @@ R2/
 
 Protected requests send `Authorization: Bearer <accessToken>`. Invitations are returned to the owner for private delivery. Access tokens last 15 minutes and sessions expire after 30 days from login or signup. Refresh rotation invalidates both the previous access and refresh tokens.
 
+### Agent and test-call API
+
+Every route requires the access token of an owner or editor in an active organization. The backend resolves both provider identifiers from the authenticated organization.
+
+| Method | Route | Purpose |
+| --- | --- | --- |
+| POST | `/agents` | Create an agent with an `Idempotency-Key` header. |
+| GET | `/agents?page=1&pageSize=30` | List agents with pagination. |
+| GET | `/agents/:agentId` | Get agent settings and status. |
+| PATCH | `/agents/:agentId` | Update any supported settings; omitted fields are preserved. |
+| DELETE | `/agents/:agentId` | Delete an agent. |
+| POST | `/agents/:agentId/test-calls` | Dispatch a phone call with `phoneNumber` in international format and an `Idempotency-Key` header. Requires purchased lines and a positive local minute balance. |
+| GET | `/test-calls/:callId` | Read the dispatch state and any available call outcome, duration and transcript. |
+
+Example agent creation body:
+
+```json
+{
+  "name": "Receptionist",
+  "instructions": [{ "title": "Purpose", "body": "Help callers book appointments.", "enabled": true }],
+  "welcomeMessage": "Hello, how can I help?",
+  "languages": ["English"],
+  "callType": "outgoing"
+}
+```
+
+An optional `voice` object takes `provider`, `voiceId`, and optional `speechSpeed` (0.5–2). Omitting voice settings uses the child's provider defaults. Language names and voice identifiers must be supported by the provider. Clients should reuse the same idempotency key for retries of an operation and generate a new key for intentional new actions. Agent creation uses the provider's documented 24-hour idempotency window. Test-call reservations persist in PostgreSQL. A call status of `unknown` means dispatch was uncertain; it must be checked before intentionally starting another call. `result` is `null` while a matching call log is unavailable.
+
 ## 5. Engineering Documentation Practice
 
 - Every code, schema, test, dependency, configuration, or architecture change must include a corresponding update to `CONTEXT.md` in the same commit.
@@ -82,6 +115,19 @@ Protected requests send `Authorization: Bearer <accessToken>`. Invitations are r
 - Record important design trade-offs and engineering concepts so the reasoning remains available to future contributors and for interview preparation.
 
 ## 6. Changelog
+
+### 2026-12-21 — White-label agent management and telephone test calls
+
+**Author:** @mk-ctrl
+
+- Added authenticated agent CRUD with validated names, instruction sections, greetings, languages, voices, speech speed, and call direction. Both owners and editors can operate the shared customer account.
+- Choose OmniDimension as the authoritative agent configuration store to avoid synchronizing a redundant local copy. Tringflow returns its own limited response shape and resolves child user and organization IDs from PostgreSQL, never from caller-supplied data. Provider reads include explicit ownership checks.
+- Map create/update settings to the documented provider request format and restrict every agent/call operation by the child account. Scope agent creation idempotency keys by organization.
+- Added PostgreSQL `test_calls` reservations with a unique organization/idempotency key. Record dispatch before contacting the provider to prevent duplicate dialing when concurrent calls or timeouts occur. Replays return the existing call; conflicting payloads return `409`. The provider's dispatch endpoint does not document idempotency, so uncertain responses are recorded and are not automatically redialed.
+- Test calls use the authenticated child account's purchased lines and balance. The status API correlates the provider's request ID with recent scoped call logs and returns only outcome, duration and structured transcript. Fixed the live line-purchase adapter to send the child organization ID to the documented concurrency endpoint.
+- The mock adapter simulates agent CRUD and completed calls; it does not place real calls. Live provider verification, tenant-scoped voice catalog discovery, call-log reconciliation beyond the latest 150 records, recovery of uncertain dispatch outcomes, usage accounting, and the frontend remain outstanding.
+- Verified TypeScript and all nine tests across four files, including agent CRUD, client-scoped HTTP contracts, tenant isolation, idempotent creation and concurrent test-call retries, uncertain dispatch recovery, and the previous authentication, provisioning, and billing flows.
+- Provider references: [client scoping](https://docs.omnidim.io/docs/reseller/your-clients/acting-as-clients), [agent creation](https://docs.omnidim.io/docs/api-reference/agents/createAgent), [agent details](https://docs.omnidim.io/docs/api-reference/agents/getAgent), [agent update](https://docs.omnidim.io/docs/api-reference/agents/updateAgent), [dispatch call](https://docs.omnidim.io/docs/api-reference/calls/dispatchCall), [call logs](https://docs.omnidim.io/docs/api-reference/calls/listCallLogs), [concurrency](https://docs.omnidim.io/docs/api-reference/reseller-clients/setChildConcurrency).
 
 ### 2026-12-21 — Authentication and organization team accounts
 

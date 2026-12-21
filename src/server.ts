@@ -8,6 +8,7 @@ import { registerHealthRoutes } from './routes/health.js';
 import { registerOrgRoutes } from './routes/orgs.js';
 import { ProvisioningWorker } from './omnidimension/worker.js';
 import { registerAuthRoutes } from './routes/auth.js';
+import { registerAgentRoutes } from './routes/agents.js';
 
 export async function buildApp(overrides?: {
   config?: AppConfig;
@@ -26,6 +27,7 @@ export async function buildApp(overrides?: {
   registerAuthRoutes(app, db);
   registerOrgRoutes(app, { db, config });
   registerBillingRoutes(app, { db, omni, config });
+  registerAgentRoutes(app, { db, omni });
 
   app.addHook('onReady', async () => {
     if (config.NODE_ENV !== 'test') worker.start();

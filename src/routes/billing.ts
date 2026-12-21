@@ -82,18 +82,18 @@ export function registerBillingRoutes(
       });
     }
 
-    const orgRes = await deps.db.query<{ omni_user_id: string | null; lines_purchased: number }>(
-      `SELECT omni_user_id, lines_purchased FROM organizations WHERE id = $1 AND status = 'active'`,
+    const orgRes = await deps.db.query<{ omni_org_id: string | null; lines_purchased: number }>(
+      `SELECT omni_org_id, lines_purchased FROM organizations WHERE id = $1 AND status = 'active'`,
       [orgId],
     );
     const org = orgRes.rows[0];
-    if (!org || !org.omni_user_id) {
+    if (!org || !org.omni_org_id) {
       return reply.status(404).send({ error: 'Active organization not found' });
     }
 
     const newLimit = org.lines_purchased + lines;
     await deps.omni.setChildConcurrencyLimit({
-      user_id: org.omni_user_id,
+      organization_id: org.omni_org_id,
       concurrent_call_limit: newLimit,
     });
 
