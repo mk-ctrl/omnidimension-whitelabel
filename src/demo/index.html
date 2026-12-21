@@ -66,6 +66,11 @@
         <p class="actions"><button>Save instructions</button> <span class="saved" id="saved" role="status"></span></p>
       </form>
       <div class="panel">
+        <h2>Calls</h2>
+        <p class="muted" id="noCalls">No calls yet. Minutes are deducted shortly after each call ends.</p>
+        <div class="scroll"><table><tbody id="calls"></tbody></table></div>
+      </div>
+      <div class="panel">
         <h2>Payments and credits</h2>
         <p class="muted" id="empty">Nothing yet. Your purchases will show up here.</p>
         <div class="scroll"><table><tbody id="history"></tbody></table></div>
@@ -159,7 +164,14 @@
     clearTimeout(timer);
     const res = await fetch('/me');
     if (!res.ok) return false;
-    const { account, history, agent } = await res.json();
+    const { account, history, calls, agent } = await res.json();
+    $('noCalls').hidden = calls.length > 0;
+    $('calls').replaceChildren(...calls.map((item) => row([
+      'Web call',
+      new Date(item.created_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }),
+      item.seconds === null ? 'Waiting for the call length' : `${Math.floor(item.seconds / 60)} min ${item.seconds % 60} sec`,
+      item.seconds === null ? '' : `-${(item.seconds / 60).toFixed(2)} minutes`,
+    ])));
     $('agentBox').hidden = !agent;
     $('agentSetup').hidden = !agent;
     if (agent && !setupLoaded) {

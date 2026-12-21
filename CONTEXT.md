@@ -148,3 +148,12 @@ R2/
 - Each customer now has their own agent, named with a hash of the owner's email. Before, two companies with the same name would have shared one.
 - Verified with `npm test`, `npm run typecheck`, and against the live API: create, update and replaced instructions, with no call placed.
 - Remaining: knowledge base uploads, voice and language choice, and removing unused demo agents.
+
+### 2026-12-21 — Deduct minutes after each web call
+
+**Author:** @mk-ctrl
+
+- Each web call's session ID is stored in `agent_calls`. When a dashboard or the admin page loads, finished calls are matched to OmniDimension's call logs (`call_request_id.id`) and their length is deducted once, to the second (`src/usage.ts`).
+- The length comes from the provider, not the browser.
+- Verified with `npm test`, `npm run typecheck`, and one live 6-second call that reduced the balance from 10 to 9.9 minutes.
+- Limitations: usage is read only while a page is open, a call can run past the remaining balance (which stops at 0), and sessions are checked for one day. Production needs a post-call webhook or a background job.

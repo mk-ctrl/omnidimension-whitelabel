@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { findSession, requireAdmin } from '../auth.js';
 import type { AppConfig } from '../config.js';
 import type { DbClient } from '../db/client.js';
+import type { SyncUsage } from '../usage.js';
 
 interface AccountRow {
   id: string;
@@ -26,9 +27,14 @@ const toAccount = (row: AccountRow) => ({
   lines: row.lines_purchased,
 });
 
-export function registerAccountRoutes(app: FastifyInstance, deps: { db: DbClient; config: AppConfig }) {
+export function registerAccountRoutes(app: FastifyInstance, deps: { db: DbClient; config: AppConfig; syncUsage: SyncUsage }) {
   app.get('/me', async (request, reply) => {
     const session = await findSession(deps.db, request, 'customer');
+    const own = await deps.db.query<{ org_id: string }>('SELECT org_id FROM users WHERE id = $1', [
+      session?.user_id ?? '',
+    ]);
+    if (own.rows[0]) await deps.syncUsage(request.log, own.rows[0].org_id);
+
     const { rows } = await deps.db.query<AccountRow>(`${ACCOUNTS} WHERE u.id = $1`, [session?.user_id ?? '']);
     const account = rows[0];
     if (!account) return reply.status(401).send({ error: 'Login required' });
@@ -37,14 +43,20 @@ export function registerAccountRoutes(app: FastifyInstance, deps: { db: DbClient
       'SELECT type, minutes, lines, amount, invoice_id, created_at FROM transactions WHERE org_id = $1 ORDER BY created_at DESC LIMIT 20',
       [account.id],
     );
+    const calls = await deps.db.query(
+      'SELECT seconds, created_at FROM agent_calls WHERE org_id = $1 ORDER BY created_at DESC LIMIT 20',
+      [account.id],
+    );
     return {
+      calls: calls.rows,
       account: toAccount(account),
       history: history.rows,
       agent: Boolean(deps.config.OMNIDIMENSION_API_KEY),
     };
   });
 
-  app.get('/admin/overview', { preHandler: requireAdmin(deps.db) }, async () => {
+  app.get('/admin/overview', { preHandler: requireAdmin(deps.db) }, async (request) => {
+    await deps.syncUsage(request.log);
     const { rows } = await deps.db.query<AccountRow>(`${ACCOUNTS} ORDER BY o.created_at DESC`);
     const sold = rows.filter((r) => r.status !== 'closed').reduce((sum, r) => sum + r.lines_purchased, 0);
     // Only customer checkouts have an invoice; admin grants are not payments.

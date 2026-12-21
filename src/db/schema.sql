@@ -60,3 +60,11 @@ CREATE TABLE IF NOT EXISTS audit_log (
 );
 
 ALTER TABLE transactions ADD COLUMN IF NOT EXISTS lines INTEGER;
+
+CREATE TABLE IF NOT EXISTS agent_calls (
+  session_id TEXT PRIMARY KEY,
+  org_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  agent_id INTEGER NOT NULL,
+  seconds INTEGER,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);

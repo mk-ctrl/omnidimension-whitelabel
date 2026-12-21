@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { findSession } from '../auth.js';
 import type { AppConfig } from '../config.js';
 import type { DbClient } from '../db/client.js';
+import { omniRequest } from '../omnidimension/request.js';
 
 // Web calls with a real voice agent on our own OmniDimension account. Accounts and
 // credits may still be mocked, so a call does not reduce the customer's minutes.
@@ -43,7 +44,7 @@ function agentSetup(org: Org) {
 }
 
 export function registerAgentRoutes(app: FastifyInstance, deps: { db: DbClient; config: AppConfig }) {
-  const { OMNIDIMENSION_API_KEY: apiKey, OMNIDIMENSION_BASE_URL: baseUrl } = deps.config;
+  const { OMNIDIMENSION_API_KEY: apiKey } = deps.config;
   const sdkDir = dirname(createRequire(import.meta.url).resolve('@omnidim-ai/client'));
   const sdk = readFileSync(join(sdkDir, 'index.global.js'), 'utf-8');
   // Remembers each customer's agent and the setup it was last given.
@@ -63,18 +64,8 @@ export function registerAgentRoutes(app: FastifyInstance, deps: { db: DbClient; 
     return rows[0];
   }
 
-  async function omni<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
-    const res = await fetch(`${baseUrl}${path}`, {
-      method,
-      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-      body: body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(30_000),
-    });
-    if (!res.ok) {
-      throw new Error(`OmniDimension ${method} ${path} failed (${res.status}): ${await res.text()}`);
-    }
-    return (await res.json()) as T;
-  }
+  const omni = <T>(path: string, method?: string, body?: unknown) =>
+    omniRequest<T>(deps.config, path, method, body);
 
   // Each customer gets their own agent. The email hash keeps it theirs, even across restarts
   // and when two companies share a name, without sending the email to the provider.
@@ -135,10 +126,16 @@ export function registerAgentRoutes(app: FastifyInstance, deps: { db: DbClient; 
 
     try {
       const agentId = await prepareAgent(org);
-      const { ws_url } = await omni<{ ws_url: string }>('/sessions/create', 'POST', {
+      const { ws_url, session_id } = await omni<{ ws_url: string; session_id: number }>('/sessions/create', 'POST', {
         agent_id: agentId,
         type: 'voice',
       });
+      // Remembered so the call can be charged once its length appears in the call logs.
+      await deps.db.query('INSERT INTO agent_calls (session_id, org_id, agent_id) VALUES ($1, $2, $3)', [
+        String(session_id),
+        org.id,
+        agentId,
+      ]);
       return { wsUrl: ws_url };
     } catch (err) {
       request.log.error(err, 'Could not start a web call');

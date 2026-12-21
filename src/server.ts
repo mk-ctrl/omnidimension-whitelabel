@@ -1,6 +1,7 @@
 import { pathToFileURL } from 'node:url';
 import Fastify from 'fastify';
 import { isDemoMode } from './auth.js';
+import { createUsageSync } from './usage.js';
 import { loadConfig, type AppConfig } from './config.js';
 import { createDbClient, type DbClient } from './db/client.js';
 import { createOmniDimensionClient, type OmniDimensionClient } from './omnidimension/index.js';
@@ -28,7 +29,7 @@ export async function buildApp(overrides?: {
   registerOrgRoutes(app, { db, omni, config });
   registerBillingRoutes(app, { db, omni, config });
   registerAuthRoutes(app, { db, config });
-  registerAccountRoutes(app, { db, config });
+  registerAccountRoutes(app, { db, config, syncUsage: createUsageSync({ db, config }) });
   if (isDemoMode(config)) {
     registerDemoRoutes(app);
     registerAgentRoutes(app, { db, config });
