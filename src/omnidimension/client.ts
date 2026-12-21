@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
 import type {
   CreateChildUserInput,
   CreateChildUserResult,
@@ -7,6 +8,16 @@ import type {
   TransferCreditsInput,
   TransferCreditsResult,
 } from './types.js';
+
+const providerId = z.union([z.string().min(1), z.number().int()]).transform(String);
+const childResultSchema = z.object({ success: z.literal(true).optional(), user_id: providerId, organization_id: providerId });
+const childOrganizationsSchema = z.object({
+  success: z.literal(true).optional(),
+  organizations: z.array(z.object({
+    id: providerId,
+    users: z.array(z.object({ id: providerId, email: z.string() })),
+  })),
+});
 
 export class HttpOmniDimensionClient implements OmniDimensionClient {
   constructor(
@@ -22,11 +33,11 @@ export class HttpOmniDimensionClient implements OmniDimensionClient {
         'Content-Type': 'application/json',
       },
       body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(30_000),
     });
 
     if (!res.ok) {
-      const text = await res.text();
-      throw new Error(`OmniDimension API ${method} ${path} failed (${res.status}): ${text}`);
+      throw new Error(`OmniDimension API ${method} ${path} failed (${res.status})`);
     }
 
     if (res.status === 204) {
@@ -37,14 +48,42 @@ export class HttpOmniDimensionClient implements OmniDimensionClient {
   }
 
   async createChildUser(input: CreateChildUserInput): Promise<CreateChildUserResult> {
-    return this.request<CreateChildUserResult>('/reseller/users/add', 'POST', input);
+    return childResultSchema.parse(await this.request('/reseller/users/add', 'POST', input));
+  }
+
+  async findChildUserByEmail(email: string): Promise<CreateChildUserResult | null> {
+    const { organizations } = childOrganizationsSchema.parse(await this.request('/reseller/organizations', 'GET'));
+    const matches = organizations.flatMap((org) => org.users
+      .filter((user) => user.email === email)
+      .map((user) => ({ user_id: user.id, organization_id: org.id })));
+    if (matches.length > 1) throw new Error('Multiple provider accounts match provisioning email');
+    return matches[0] ?? null;
   }
 
   async disableDashboardMenus(userId: string): Promise<void> {
-    await this.request<void>('/reseller/access-control', 'POST', {
-      user_id: userId,
-      disable_all_menus: true,
+    const result = await this.request('/reseller/users/access-control', 'POST', {
+      user_id: Number(userId),
+      dashboard_menu_access: {
+        is_bots_menu_access: false,
+        is_leads_access: false,
+        is_voice_cloning_access: false,
+        is_workflow_access: false,
+        is_asr_evaluation_menu_access: false,
+        is_train_with_call_recording_menu_access: false,
+        is_call_logs_menu_access: false,
+        is_call_simulation_menu_access: false,
+        is_omni_crm_access: false,
+        access_to_monitor_live_call: false,
+        is_whatsapp_flow_enabled: false,
+        is_billing_menu_access: false,
+        is_knowledge_base_access: false,
+        is_integration_access: false,
+        is_phone_number_access: false,
+        is_bulk_call_access: false,
+        is_analytics_access: false,
+      },
     });
+    z.object({ success: z.literal(true) }).parse(result);
   }
 
   async transferCredits(input: TransferCreditsInput): Promise<TransferCreditsResult> {
@@ -57,11 +96,20 @@ export class HttpOmniDimensionClient implements OmniDimensionClient {
 }
 
 export class MockOmniDimensionClient implements OmniDimensionClient {
-  async createChildUser(_input: CreateChildUserInput): Promise<CreateChildUserResult> {
-    return {
+  private readonly children = new Map<string, CreateChildUserResult>();
+
+  async findChildUserByEmail(email: string): Promise<CreateChildUserResult | null> {
+    return this.children.get(email) ?? null;
+  }
+
+  async createChildUser(input: CreateChildUserInput): Promise<CreateChildUserResult> {
+    if (this.children.has(input.email)) throw new Error('Child email already exists');
+    const child = {
       user_id: `omni_usr_${randomUUID().slice(0, 8)}`,
       organization_id: `omni_org_${randomUUID().slice(0, 8)}`,
     };
+    this.children.set(input.email, child);
+    return child;
   }
 
   async disableDashboardMenus(_userId: string): Promise<void> {

@@ -34,6 +34,7 @@ R2/
 │   │   ├── types.ts            # Typed request/response contracts
 │   │   ├── client.ts           # OmniDimensionClient interface + HTTP & Mock implementations
 │   │   ├── provision.ts        # Reusable organization provisioning operation
+│   │   ├── worker.ts           # PostgreSQL job claiming, lease renewal, and retries
 │   │   └── index.ts            # Factory selecting HTTP vs Mock based on env
 │   └── routes/
 │       ├── health.ts           # GET /health
@@ -45,8 +46,8 @@ R2/
 
 ## 4. Current Status
 - **Phase 1 (Base):** Scaffolding project config, DB schema, `OmniDimensionClient` adapter (with mock mode for running without a live master key), and Stage 1/3 core routes.
-- **Provisioning reliability:** Extracted child provisioning into a reusable operation. Signup creates the organization, owner, and a PostgreSQL `provisioning_jobs` row in a single transaction. Successful provisioning activates the organization and completes the queued job atomically; failed attempts leave the job pending. Signup still attempts provisioning synchronously until the background worker is introduced.
-- **Next:** Connect frontend (`web/`), background job queue for `users/add` retries, payment webhooks (Razorpay/Stripe), and Phase 2 (Agents & test calls).
+- **Provisioning reliability:** Signup atomically creates the organization, owner, and job, then returns `201` with `provisioning`. A background worker claims jobs using row locks, maintains a renewable lease and retries with backoff and jitter. `GET /orgs/:orgId/status` reports `provisioning`, `active`, or `provisioning_failed` for the provisioning lifecycle.
+- **Next:** Add authenticated organization access and operational recovery for exhausted provisioning jobs. Validate the real reseller API, connect the frontend (`web/`), integrate payment webhooks, and build Phase 2 (Agents & test calls).
 
 ## 5. Engineering Documentation Practice
 
@@ -57,6 +58,20 @@ R2/
 - Record important design trade-offs and engineering concepts so the reasoning remains available to future contributors and for interview preparation.
 
 ## 6. Changelog
+
+### 2026-12-21 — Asynchronous provisioning worker
+
+**Author:** @mk-ctrl
+
+- Moved remote provisioning out of the signup request. The worker starts with the Fastify application and stops before the database closes. Tests can drive it explicitly.
+- Extended the PostgreSQL job table with attempt counts, availability, a lease token, expiry, terminal failure and creation-attempt tracking. Existing pending jobs are treated as potentially attempted so the upgrade remains safe.
+- Claim one available job atomically using `FOR UPDATE SKIP LOCKED`. Use a 60-second lease, a heartbeat every 20 seconds, and a unique token to reject writes by stale workers. Network calls occur outside the claiming transaction.
+- Schedule retries using capped exponential backoff with jitter and a maximum of five attempts. After exhaustion the status endpoint reports `provisioning_failed`.
+- Reconcile provider accounts using the deterministic email alias and `GET /reseller/organizations`. Persist a creation-attempt marker before issuing `POST /reseller/users/add`. If the result is uncertain and the subsequent lookup is empty, only reconciliation is retried until failure; a second create could duplicate an account. Provider-side idempotency and consistency guarantees have yet to be established.
+- Updated the live provisioning adapter to use the documented API base URL, numeric identifiers, account listing, and dashboard access-control request. Live signup requires an E.164 `ownerPhone` because the provider requires a phone number. Mock signup can omit it.
+- Verified the TypeScript check, five integration tests for successful background provisioning, signup rollback, retry scheduling, lease renewal and takeover, response-loss reconciliation, and bounded retry exhaustion, plus a development-mode smoke test of automatic worker startup.
+- Remaining work includes an authenticated status API and administrator recovery after terminal failure, live credential-based integration testing, and validation against a standalone PostgreSQL instance. The embedded local database and mock provider are in-memory; production durability depends on configuring PostgreSQL and the live provider.
+- Provider references: [account listing](https://docs.omnidim.io/docs/api-reference/reseller-clients/listChildOrganizations), [child creation](https://docs.omnidim.io/docs/api-reference/reseller-clients/addUser), [dashboard access](https://docs.omnidim.io/docs/api-reference/reseller-clients/setUserAccessControl).
 
 ### 2026-12-19 — Establish project documentation convention
 

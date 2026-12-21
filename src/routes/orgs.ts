@@ -3,20 +3,19 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { AppConfig } from '../config.js';
 import type { DbClient } from '../db/client.js';
-import type { OmniDimensionClient } from '../omnidimension/index.js';
-import { provisionOrganization } from '../omnidimension/provision.js';
 
 const signupOrgSchema = z.object({
   companyName: z.string().min(1),
   country: z.enum(['IN', 'US']),
   currency: z.enum(['INR', 'USD']),
   ownerEmail: z.string().email(),
+  ownerPhone: z.string().regex(/^\+[1-9]\d{6,14}$/).optional(),
   sellRate: z.number().positive().default(0.05),
 });
 
 export function registerOrgRoutes(
   app: FastifyInstance,
-  deps: { db: DbClient; omni: OmniDimensionClient; config: AppConfig },
+  deps: { db: DbClient; config: AppConfig },
 ) {
   app.post('/orgs/signup', async (request, reply) => {
     const parsed = signupOrgSchema.safeParse(request.body);
@@ -24,7 +23,10 @@ export function registerOrgRoutes(
       return reply.status(400).send({ error: 'Invalid input', details: parsed.error.flatten() });
     }
 
-    const { companyName, country, currency, ownerEmail, sellRate } = parsed.data;
+    const { companyName, country, currency, ownerEmail, ownerPhone, sellRate } = parsed.data;
+    if (!deps.config.OMNIDIMENSION_MOCK && deps.config.OMNIDIMENSION_API_KEY && !ownerPhone) {
+      return reply.status(400).send({ error: 'ownerPhone is required for live provisioning' });
+    }
     const orgId = `org_${randomUUID().slice(0, 12)}`;
     const userId = `usr_${randomUUID().slice(0, 12)}`;
 
@@ -40,32 +42,22 @@ export function registerOrgRoutes(
         [userId, orgId, ownerEmail],
       );
 
-      await tx.query('INSERT INTO provisioning_jobs (org_id) VALUES ($1)', [orgId]);
+      await tx.query('INSERT INTO provisioning_jobs (org_id, phone) VALUES ($1, $2)', [orgId, ownerPhone ?? null]);
     });
 
-    try {
-      const child = await provisionOrganization(deps, {
-        id: orgId,
-        companyName,
-        currency,
-        sellRate,
-        welcomeMinutes: deps.config.DEFAULT_WELCOME_MINUTES,
-      });
+    return reply.status(201).send({ orgId, userId, status: 'provisioning' });
+  });
 
-      return reply.status(201).send({
-        orgId,
-        userId,
-        status: 'active',
-        omniUserId: child.user_id,
-        omniOrgId: child.organization_id,
-      });
-    } catch (err) {
-      request.log.error(err, 'OmniDimension child provisioning failed; org remains in provisioning');
-      return reply.status(201).send({
-        orgId,
-        userId,
-        status: 'provisioning',
-      });
-    }
+  app.get<{ Params: { orgId: string } }>('/orgs/:orgId/status', async (request, reply) => {
+    const { rows } = await deps.db.query<{ status: string }>(
+      `SELECT CASE WHEN j.failed_at IS NOT NULL AND o.status = 'provisioning'
+                   THEN 'provisioning_failed' ELSE o.status END AS status
+       FROM organizations o
+       LEFT JOIN provisioning_jobs j ON j.org_id = o.id
+       WHERE o.id = $1`,
+      [request.params.orgId],
+    );
+    if (!rows[0]) return reply.status(404).send({ error: 'Organization not found' });
+    return rows[0];
   });
 }

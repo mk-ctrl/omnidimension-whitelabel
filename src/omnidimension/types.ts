@@ -32,6 +32,7 @@ export interface SetConcurrencyLimitInput {
 }
 
 export interface OmniDimensionClient {
+  findChildUserByEmail(email: string): Promise<CreateChildUserResult | null>;
   createChildUser(input: CreateChildUserInput): Promise<CreateChildUserResult>;
   disableDashboardMenus(userId: string): Promise<void>;
   transferCredits(input: TransferCreditsInput): Promise<TransferCreditsResult>;

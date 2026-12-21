@@ -27,6 +27,25 @@ CREATE TABLE IF NOT EXISTS provisioning_jobs (
   completed_at TIMESTAMPTZ
 );
 
+ALTER TABLE provisioning_jobs ADD COLUMN IF NOT EXISTS attempts INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE provisioning_jobs ADD COLUMN IF NOT EXISTS available_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+ALTER TABLE provisioning_jobs ADD COLUMN IF NOT EXISTS lease_token TEXT;
+ALTER TABLE provisioning_jobs ADD COLUMN IF NOT EXISTS locked_until TIMESTAMPTZ;
+ALTER TABLE provisioning_jobs ADD COLUMN IF NOT EXISTS failed_at TIMESTAMPTZ;
+ALTER TABLE provisioning_jobs ADD COLUMN IF NOT EXISTS last_error TEXT;
+ALTER TABLE provisioning_jobs ADD COLUMN IF NOT EXISTS phone TEXT;
+-- Existing pending jobs may have attempted creation under the synchronous workflow.
+ALTER TABLE provisioning_jobs ADD COLUMN IF NOT EXISTS creation_started_at TIMESTAMPTZ DEFAULT NOW();
+ALTER TABLE provisioning_jobs ALTER COLUMN creation_started_at DROP DEFAULT;
+
+INSERT INTO provisioning_jobs (org_id, creation_started_at)
+SELECT id, NOW() FROM organizations WHERE status = 'provisioning'
+ON CONFLICT (org_id) DO NOTHING;
+
+CREATE INDEX IF NOT EXISTS provisioning_jobs_pending_idx
+  ON provisioning_jobs (available_at, created_at)
+  WHERE completed_at IS NULL AND failed_at IS NULL;
+
 CREATE TABLE IF NOT EXISTS transactions (
   id TEXT PRIMARY KEY,
   org_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,

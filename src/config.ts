@@ -8,7 +8,7 @@ const envSchema = z.object({
     .string()
     .optional()
     .transform((v) => v === 'true'),
-  OMNIDIMENSION_BASE_URL: z.string().default('https://api.omnidim.io/v1'),
+  OMNIDIMENSION_BASE_URL: z.string().default('https://omnidim.io/api/v1'),
   OMNIDIMENSION_API_KEY: z.string().optional(),
   OMNIDIMENSION_LINE_POOL_SIZE: z.coerce.number().int().positive().default(50),
   DEFAULT_WELCOME_MINUTES: z.coerce.number().nonnegative().default(10),

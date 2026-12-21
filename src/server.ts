@@ -1,10 +1,12 @@
 import Fastify from 'fastify';
+import { pathToFileURL } from 'node:url';
 import { loadConfig, type AppConfig } from './config.js';
 import { createDbClient, type DbClient } from './db/client.js';
 import { createOmniDimensionClient, type OmniDimensionClient } from './omnidimension/index.js';
 import { registerBillingRoutes } from './routes/billing.js';
 import { registerHealthRoutes } from './routes/health.js';
 import { registerOrgRoutes } from './routes/orgs.js';
+import { ProvisioningWorker } from './omnidimension/worker.js';
 
 export async function buildApp(overrides?: {
   config?: AppConfig;
@@ -16,19 +18,24 @@ export async function buildApp(overrides?: {
   const omni = overrides?.omni ?? createOmniDimensionClient(config);
 
   const app = Fastify({ logger: config.NODE_ENV !== 'test' });
+  const worker = new ProvisioningWorker({ db, omni, logger: app.log });
 
   registerHealthRoutes(app);
-  registerOrgRoutes(app, { db, omni, config });
+  registerOrgRoutes(app, { db, config });
   registerBillingRoutes(app, { db, omni, config });
 
+  app.addHook('onReady', async () => {
+    if (config.NODE_ENV !== 'test') worker.start();
+  });
   app.addHook('onClose', async () => {
+    await worker.stop();
     await db.close();
   });
 
-  return { app, db, omni, config };
+  return { app, db, omni, config, worker };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { app, config } = await buildApp();
   await app.listen({ port: config.PORT, host: '0.0.0.0' });
 }
