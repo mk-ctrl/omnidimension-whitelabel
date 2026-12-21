@@ -1,3 +1,4 @@
+import { pathToFileURL } from 'node:url';
 import Fastify from 'fastify';
 import { loadConfig, type AppConfig } from './config.js';
 import { createDbClient, type DbClient } from './db/client.js';
@@ -28,7 +29,7 @@ export async function buildApp(overrides?: {
   return { app, db, omni, config };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { app, config } = await buildApp();
   await app.listen({ port: config.PORT, host: '0.0.0.0' });
 }

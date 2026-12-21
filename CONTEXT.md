@@ -75,3 +75,12 @@ R2/
 - Chose PostgreSQL for the job queue because enqueueing can be committed atomically with signup. Redis and BullMQ remain options as workload and queue requirements grow.
 - Verified TypeScript compilation and both integration tests, including rollback after a duplicate signup and retention of pending jobs after provider failure.
 - Remaining work includes background job claiming, lease expiration and renewal, retry scheduling, and remote account reconciliation. Provisioning currently executes synchronously during signup.
+
+### 2026-12-21 — Fix server startup on Windows
+
+**Author:** @mk-ctrl
+
+- `npm start` and `npm run dev:api` exited without listening on Windows because the entry-point check built a `file://` URL by string concatenation. It now uses `pathToFileURL`.
+- Verified with `npm test`, `npm run typecheck`, and a request to `/health` on a running server.
+- Added `npm run dev` as an alias for `dev:api`.
+- Known issue: npm 11.6.0 removes platform-specific packages from `package-lock.json` on `npm install`, which breaks `npm test`. npm 11.20.0 did not. Use `npm ci`, or upgrade npm.
