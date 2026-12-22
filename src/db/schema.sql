@@ -1,0 +1,113 @@
+CREATE TABLE IF NOT EXISTS organizations (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  country TEXT NOT NULL CHECK (country IN ('IN', 'US')),
+  currency TEXT NOT NULL CHECK (currency IN ('INR', 'USD')),
+  omni_user_id TEXT,
+  omni_org_id TEXT,
+  status TEXT NOT NULL DEFAULT 'provisioning' CHECK (status IN ('provisioning', 'active', 'blocked', 'closed')),
+  sell_rate NUMERIC(10, 4) NOT NULL DEFAULT 0,
+  lines_purchased INTEGER NOT NULL DEFAULT 0,
+  minutes_balance NUMERIC(12, 2) NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  org_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  email TEXT NOT NULL UNIQUE,
+  role TEXT NOT NULL CHECK (role IN ('owner', 'editor')),
+  auth_provider TEXT NOT NULL DEFAULT 'email',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash TEXT;
+ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
+UPDATE users SET role = 'editor' WHERE role IN ('campaign_manager', 'developer', 'viewer');
+ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('owner', 'editor'));
+CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower_idx ON users (LOWER(email));
+
+CREATE TABLE IF NOT EXISTS auth_sessions (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  access_token_hash TEXT NOT NULL UNIQUE,
+  refresh_token_hash TEXT NOT NULL UNIQUE,
+  access_expires_at TIMESTAMPTZ NOT NULL,
+  refresh_expires_at TIMESTAMPTZ NOT NULL,
+  revoked_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS invitations (
+  org_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  email TEXT NOT NULL,
+  role TEXT NOT NULL CHECK (role IN ('owner', 'editor')),
+  token_hash TEXT NOT NULL UNIQUE,
+  expires_at TIMESTAMPTZ NOT NULL,
+  accepted_at TIMESTAMPTZ,
+  PRIMARY KEY (org_id, email)
+);
+
+CREATE TABLE IF NOT EXISTS auth_attempt_limits (
+  key TEXT PRIMARY KEY,
+  attempts INTEGER NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS provisioning_jobs (
+  org_id TEXT PRIMARY KEY REFERENCES organizations(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  completed_at TIMESTAMPTZ
+);
+
+ALTER TABLE provisioning_jobs ADD COLUMN IF NOT EXISTS attempts INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE provisioning_jobs ADD COLUMN IF NOT EXISTS available_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+ALTER TABLE provisioning_jobs ADD COLUMN IF NOT EXISTS lease_token TEXT;
+ALTER TABLE provisioning_jobs ADD COLUMN IF NOT EXISTS locked_until TIMESTAMPTZ;
+ALTER TABLE provisioning_jobs ADD COLUMN IF NOT EXISTS failed_at TIMESTAMPTZ;
+ALTER TABLE provisioning_jobs ADD COLUMN IF NOT EXISTS last_error TEXT;
+ALTER TABLE provisioning_jobs ADD COLUMN IF NOT EXISTS phone TEXT;
+-- Existing pending jobs may have attempted creation under the synchronous workflow.
+ALTER TABLE provisioning_jobs ADD COLUMN IF NOT EXISTS creation_started_at TIMESTAMPTZ DEFAULT NOW();
+ALTER TABLE provisioning_jobs ALTER COLUMN creation_started_at DROP DEFAULT;
+
+INSERT INTO provisioning_jobs (org_id, creation_started_at)
+SELECT id, NOW() FROM organizations WHERE status = 'provisioning'
+ON CONFLICT (org_id) DO NOTHING;
+
+CREATE INDEX IF NOT EXISTS provisioning_jobs_pending_idx
+  ON provisioning_jobs (available_at, created_at)
+  WHERE completed_at IS NULL AND failed_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS transactions (
+  id TEXT PRIMARY KEY,
+  org_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  type TEXT NOT NULL CHECK (type IN ('minutes', 'lines', 'number')),
+  amount NUMERIC(12, 2) NOT NULL,
+  minutes NUMERIC(12, 2),
+  omni_transfer_ref TEXT,
+  invoice_id TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS test_calls (
+  id TEXT PRIMARY KEY,
+  org_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  requested_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  agent_id TEXT NOT NULL,
+  phone_number TEXT NOT NULL,
+  idempotency_key TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('dispatching', 'dispatched', 'failed', 'unknown')),
+  provider_request_id TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (org_id, idempotency_key)
+);
+
+CREATE TABLE IF NOT EXISTS audit_log (
+  id TEXT PRIMARY KEY,
+  org_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL,
+  action TEXT NOT NULL,
+  cost NUMERIC(12, 4) NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
