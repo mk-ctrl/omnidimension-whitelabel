@@ -103,7 +103,7 @@ CREATE TABLE IF NOT EXISTS billing_operations (
   units NUMERIC(12, 2) NOT NULL CHECK (units > 0),
   amount NUMERIC(12, 2) NOT NULL CHECK (amount > 0),
   currency TEXT NOT NULL CHECK (currency IN ('USD', 'INR')),
-  state TEXT NOT NULL CHECK (state IN ('awaiting_payment', 'processing', 'completed', 'failed', 'unknown')),
+  state TEXT NOT NULL CHECK (state IN ('awaiting_payment', 'paid', 'processing', 'completed', 'failed', 'unknown')),
   target_lines INTEGER,
   provider_ref TEXT,
   transaction_id TEXT REFERENCES transactions(id),
@@ -111,8 +111,35 @@ CREATE TABLE IF NOT EXISTS billing_operations (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (org_id, idempotency_key)
 );
-CREATE INDEX IF NOT EXISTS billing_operations_pending_lines_idx ON billing_operations (org_id)
-  WHERE kind = 'lines' AND state IN ('awaiting_payment', 'processing', 'unknown');
+ALTER TABLE billing_operations DROP CONSTRAINT IF EXISTS billing_operations_state_check;
+ALTER TABLE billing_operations ADD CONSTRAINT billing_operations_state_check
+  CHECK (state IN ('awaiting_payment', 'paid', 'processing', 'completed', 'failed', 'unknown'));
+CREATE INDEX IF NOT EXISTS billing_operations_reserved_lines_idx ON billing_operations (org_id)
+  WHERE kind = 'lines' AND state IN ('awaiting_payment', 'paid', 'processing', 'unknown');
+
+CREATE TABLE IF NOT EXISTS payment_checkouts (
+  operation_id TEXT PRIMARY KEY REFERENCES billing_operations(id) ON DELETE CASCADE,
+  provider TEXT NOT NULL CHECK (provider IN ('stripe', 'razorpay')),
+  create_state TEXT NOT NULL DEFAULT 'pending' CHECK (create_state IN ('pending', 'creating', 'ready', 'unknown', 'failed')),
+  external_id TEXT,
+  checkout_url TEXT,
+  provider_payment_id TEXT,
+  paid_at TIMESTAMPTZ,
+  expired_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (provider, external_id),
+  UNIQUE (provider, provider_payment_id)
+);
+
+CREATE TABLE IF NOT EXISTS payment_events (
+  provider TEXT NOT NULL CHECK (provider IN ('stripe', 'razorpay')),
+  event_id TEXT NOT NULL,
+  operation_id TEXT NOT NULL REFERENCES billing_operations(id) ON DELETE CASCADE,
+  event_type TEXT NOT NULL,
+  received_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (provider, event_id)
+);
 
 CREATE TABLE IF NOT EXISTS test_calls (
   id TEXT PRIMARY KEY,

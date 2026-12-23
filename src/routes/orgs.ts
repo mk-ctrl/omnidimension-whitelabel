@@ -13,7 +13,6 @@ const signupOrgSchema = z.object({
   ownerEmail: emailSchema,
   ownerPassword: passwordSchema,
   ownerPhone: z.string().regex(/^\+[1-9]\d{6,14}$/).optional(),
-  sellRate: z.number().positive().default(0.05),
 });
 
 const invitationSchema = z.object({ email: emailSchema, role: z.enum(['owner', 'editor']).default('editor') });
@@ -28,7 +27,7 @@ export function registerOrgRoutes(
       return reply.status(400).send({ error: 'Invalid input', details: parsed.error.flatten() });
     }
 
-    const { companyName, country, currency, ownerEmail, ownerPassword, ownerPhone, sellRate } = parsed.data;
+    const { companyName, country, currency, ownerEmail, ownerPassword, ownerPhone } = parsed.data;
     if (!deps.config.OMNIDIMENSION_MOCK && deps.config.OMNIDIMENSION_API_KEY && !ownerPhone) {
       return reply.status(400).send({ error: 'ownerPhone is required for live provisioning' });
     }
@@ -44,7 +43,7 @@ export function registerOrgRoutes(
         await tx.query(
           `INSERT INTO organizations (id, name, country, currency, status, sell_rate, minutes_balance)
            VALUES ($1, $2, $3, $4, 'provisioning', $5, $6)`,
-          [orgId, companyName, country, currency, sellRate, deps.config.DEFAULT_WELCOME_MINUTES],
+          [orgId, companyName, country, currency, deps.config.OMNIDIMENSION_CHILD_COST_PER_MIN, deps.config.DEFAULT_WELCOME_MINUTES],
         );
 
         await tx.query(

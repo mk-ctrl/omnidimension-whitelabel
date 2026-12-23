@@ -34,10 +34,16 @@ R2/
 │   ├── db/
 │   │   ├── client.ts           # PGlite (dev/test) & pg (prod) connection
 │   │   └── schema.sql          # Core tables (orgs, users, transactions, audit_log, etc.)
+│   ├── billing/
+│   │   ├── operations.ts       # Atomic capacity reservation and provider fulfillment
+│   │   ├── payment-provider.ts # Hosted checkout contracts and signature validation
+│   │   ├── payments.ts         # Durable checkout and payment-event state transitions
+│   │   └── worker.ts           # Background fulfillment of verified payments
 │   ├── omnidimension/
 │   │   ├── types.ts            # Typed request/response contracts
 │   │   ├── agent-contracts.ts  # Provider agent and call payload validation/mapping
 │   │   ├── number-contracts.ts # Number inventory, purchases and verification contracts
+│   │   ├── campaign-contracts.ts # Bulk campaign payloads and progress mapping
 │   │   ├── client.ts           # OmniDimensionClient interface + HTTP & Mock implementations
 │   │   ├── provision.ts        # Reusable organization provisioning operation
 │   │   ├── worker.ts           # PostgreSQL job claiming, lease renewal, and retries
@@ -46,6 +52,8 @@ R2/
 │       ├── agents.ts           # Tenant-scoped agent CRUD and test calls
 │       ├── numbers.ts          # Phone number search, purchase and assignment
 │       ├── calls.ts            # Paginated call history and transcripts
+│       ├── campaigns.ts        # Draft creation, campaign actions and progress
+│       ├── payments.ts         # Hosted checkout and signed webhooks
 │       ├── voice-scope.ts      # Shared authentication and child account scope
 │       ├── auth.ts             # Login, refresh, logout, identity and invitation acceptance
 │       ├── health.ts           # GET /health
@@ -64,9 +72,10 @@ R2/
 - **Authentication and tenant access:** Signup requires an owner password and creates a session. Users log in with email and password, authenticate using bearer access tokens, rotate refresh tokens, and log out. Organization and billing endpoints enforce the authenticated organization. Owners can invite additional owners or editors with independent credentials; both roles share the same customer organization.
 - **Agent management:** Owners and editors of active organizations can create, list, view, update and delete voice agents and dispatch telephone test calls through Tringflow's authenticated API. The backend selects the matching child account, and the provider holds the agent configuration. PostgreSQL records test call reservations and dispatch outcomes.
 - **Phone numbers and call history:** Customers can discover carrier verification status, search and order numbers, attach/detach agents, release numbers, and retrieve scoped call history and transcripts. Provider purchase idempotency is supplemented by a durable local order record.
-- **Billing reliability:** Minute/line purchases reserve a durable billing operation; line purchases serialize capacity reservations through a singleton PostgreSQL row. A confirmed provider result updates the ledger and organization atomically. Direct purchases are available only in mock development/test environments until payment integration is configured.
+- **Billing reliability:** Minute/line purchases reserve a durable billing operation; line purchases serialize capacity reservations through a singleton PostgreSQL row. A confirmed provider result updates the ledger and organization atomically. Direct purchases are limited to simulated development/test environments.
+- **Verified payments:** USD checkout uses Stripe Checkout and INR uses Razorpay Standard Payment Links. Server-configured integer minor-unit prices determine the quote. Signed webhooks atomically record payment and queue fulfillment, which a separate PostgreSQL-backed worker processes. Gateway configuration and approved prices must be supplied before enabling checkout.
 - **Campaigns:** Active organizations can create draft outbound campaigns with contact variables, list and inspect campaigns, explicitly start, pause or resume them, and fetch live progress. Draft creation reserves a PostgreSQL idempotency key before contacting the provider.
-- **Next:** Verified payments, campaign scheduling and per-contact results, carrier verification submission UI/API, frontend, live reseller integration, email verification and credential recovery, provisioning operations, and post-call usage reconciliation.
+- **Next:** Payment reconciliation/refunds and sandbox verification, campaign scheduling and per-contact results, carrier verification submission UI/API, frontend, live reseller integration, email verification and credential recovery, provisioning operations, and post-call usage reconciliation.
 
 ### Campaign API
 
@@ -97,6 +106,20 @@ All endpoints use the authenticated child account. Creating a campaign requires 
 | POST | `/billing/minutes`, `/billing/lines` | Same-organization bearer access token; require an active organization. |
 | GET | `/billing/operations/:operationId` | Inspect a tenant's recorded billing operation. |
 | GET | `/billing/summary`, `/billing/transactions` | Read local recorded minutes, allocated lines and transaction history. |
+| POST | `/billing/checkout` | Create or replay hosted checkout with `{ "kind": "minutes" or "lines", "quantity": positive integer }` and `Idempotency-Key`. |
+| GET | `/billing/checkouts/:operationId` | Read checkout, payment and fulfillment status for the authenticated tenant. |
+| POST | `/webhooks/payments/stripe`, `/webhooks/payments/razorpay` | Provider-signed webhooks; no customer token. Invalid signatures are rejected. |
+
+### Payment configuration and lifecycle
+
+Set the four `BILLING_*_PRICE_*_MINOR` values to approved retail unit prices in cents or paise. No retail prices are assumed by the backend. Configure Stripe secret and webhook keys plus success/cancel URLs for USD, and Razorpay API and webhook keys for INR. Use gateway test keys with the mock OmniDimension adapter and live keys with the live adapter. `OMNIDIMENSION_CHILD_COST_PER_MIN` configures the provider-side child rate independently; it preserves the previous default and should be confirmed before live deployment.
+
+1. Checkout reserves capacity and persists the quote in PostgreSQL before obtaining a hosted link. The browser uses the returned `checkoutUrl` and polls the checkout status.
+2. Configure Stripe event delivery for `checkout.session.completed`, `checkout.session.async_payment_succeeded`, and `checkout.session.expired`. Configure Razorpay delivery for `payment_link.paid`, `payment_link.expired`, and `payment_link.cancelled`.
+3. Validate the raw body signature, provider, payment ID, local operation reference, exact amount/currency, and final payment status. Record the event and transition to `paid` together. Signed unpaid expiry releases the reserved capacity.
+4. The billing worker claims the paid operation once, calls OmniDimension outside a transaction, and atomically commits the ledger and entitlement on success. A paid operation with uncertain fulfillment retains its reservation and remains visible as `unknown` with `paymentStatus: paid` for reconciliation.
+
+Checkout records whose creation outcome is uncertain are retained for review; a signed event matching their reference can later reconcile payment. Refund handling, gateway polling when webhook delivery is missing, and administrative repair of uncertain operations are still required for live operation. Returning to a checkout success URL does not grant entitlements.
 
 Protected requests send `Authorization: Bearer <accessToken>`. Invitations are returned to the owner for private delivery. Access tokens last 15 minutes and sessions expire after 30 days from login or signup. Refresh rotation invalidates both the previous access and refresh tokens.
 
@@ -156,6 +179,17 @@ Carrier verification requirements and document submission need additional implem
 - Record important design trade-offs and engineering concepts so the reasoning remains available to future contributors and for interview preparation.
 
 ## 6. Changelog
+
+### 2026-12-23 — Hosted checkout and signed payment fulfillment
+
+**Author:** @mk-ctrl
+
+- Implemented currency-specific hosted checkout using Stripe and Razorpay, with prices configured exclusively on the backend in integer minor units. Signup also uses a server-configured provider child rate instead of accepting a customer-supplied rate. No live retail prices or credentials were assumed.
+- Quote and capacity reservation are persisted together with the checkout record. Unique organization/key constraints prevent multiple links for a retried request. Checkout creation failures distinguish definitive rejection from an uncertain result, and gateway/OmniDimension test and live modes must match.
+- Added raw-body signature validation using HMAC and constant-time comparison, Stripe timestamp and live-mode checks, and exact checkout/amount/currency matching. Payment events and the `paid` state are written in one transaction. Repeated or out-of-order notifications cannot allocate credits or lines twice.
+- A billing worker claims paid operations with `FOR UPDATE SKIP LOCKED`, then performs remote fulfillment outside the transaction. The provider's credit transfer lacks documented idempotency, so interrupted or uncertain operations are marked unknown and held for reconciliation instead of reissuing the purchase. An expired checkout releases capacity only after signed provider confirmation or if its local reservation was never claimed.
+- TypeScript and all 15 tests across nine files passed, exercising both gateway request payloads, signature rejection, conflicting amounts, duplicate checkout/webhook events, competing line reservations, expiry, and uncertain checkout/fulfillment recovery using mocked responses. Real gateway accounts, sandbox verification, refunds, event polling/reconciliation, invoice issuance and tax configuration remain outstanding. No real payments were made.
+- Provider references: [Stripe Checkout API](https://docs.stripe.com/api/checkout/sessions/create), [Stripe fulfillment](https://docs.stripe.com/checkout/fulfillment), [Razorpay payment links API](https://razorpay.com/docs/api/payments/payment-links/create-standard), [Razorpay payment link events](https://razorpay.com/docs/webhooks/payment-links).
 
 ### 2026-12-23 — Draft campaigns and live progress
 

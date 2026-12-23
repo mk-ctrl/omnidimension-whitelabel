@@ -5,7 +5,8 @@ import { ProviderRequestError } from '../omnidimension/client.js';
 import type { OmniDimensionClient } from '../omnidimension/types.js';
 
 export type BillingKind = 'minutes' | 'lines';
-export type BillingState = 'awaiting_payment' | 'processing' | 'completed' | 'failed' | 'unknown';
+export type BillingState = 'awaiting_payment' | 'paid' | 'processing' | 'completed' | 'failed' | 'unknown';
+export type PaymentProvider = 'stripe' | 'razorpay';
 
 export interface BillingOperation {
   id: string;
@@ -32,8 +33,8 @@ export class BillingConflict extends Error {
   constructor(message: string, readonly status: number, readonly available?: number) { super(message); }
 }
 
-const operationColumns = `id, org_id, kind, units, amount, currency, state, target_lines, provider_ref, transaction_id, created_at`;
-const reservedStates = "('awaiting_payment', 'processing', 'unknown')";
+export const operationColumns = `id, org_id, kind, units, amount, currency, state, target_lines, provider_ref, transaction_id, created_at`;
+const reservedStates = "('awaiting_payment', 'paid', 'processing', 'unknown')";
 
 async function lockLinePool(tx: DbExecutor) {
   await tx.query('SELECT id FROM billing_line_pool WHERE id = 1 FOR UPDATE');
@@ -46,7 +47,7 @@ export async function getBillingOperation(db: DbExecutor, orgId: string, operati
 
 export async function reserveBillingOperation(
   deps: { db: DbClient; config: AppConfig },
-  input: { orgId: string; idempotencyKey: string; kind: BillingKind; units: number; amount: number; initialState: 'awaiting_payment' | 'processing' },
+  input: { orgId: string; idempotencyKey: string; kind: BillingKind; units: number; amount: number; initialState: 'awaiting_payment' | 'processing'; checkoutProvider?: PaymentProvider },
 ) {
   return deps.db.transaction(async (tx) => {
     if (input.kind === 'lines') await lockLinePool(tx);
@@ -84,7 +85,10 @@ export async function reserveBillingOperation(
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (org_id, idempotency_key) DO NOTHING RETURNING ${operationColumns}`,
       [id, input.orgId, input.idempotencyKey, input.kind, input.units, input.amount, org.currency, input.initialState, targetLines],
     )).rows[0];
-    if (created) return { operation: created, created: true };
+    if (created) {
+      if (input.checkoutProvider) await tx.query('INSERT INTO payment_checkouts (operation_id, provider) VALUES ($1,$2)', [created.id, input.checkoutProvider]);
+      return { operation: created, created: true };
+    }
     const concurrent = (await tx.query<BillingOperation>(`SELECT ${operationColumns} FROM billing_operations WHERE org_id = $1 AND idempotency_key = $2`,
       [input.orgId, input.idempotencyKey])).rows[0];
     if (concurrent.kind !== input.kind || Number(concurrent.units) !== input.units || Number(concurrent.amount) !== input.amount) {
@@ -94,12 +98,12 @@ export async function reserveBillingOperation(
   });
 }
 
-export async function fulfillBillingOperation(deps: { db: DbClient; omni: OmniDimensionClient }, operation: BillingOperation) {
+export async function fulfillBillingOperation(deps: { db: DbClient; omni: OmniDimensionClient }, operation: BillingOperation, paid = false) {
   const { db, omni } = deps;
   const org = (await db.query<ActiveOrganization>(`SELECT omni_org_id, sell_rate, currency, lines_purchased FROM organizations
      WHERE id = $1 AND status = 'active' AND omni_org_id IS NOT NULL`, [operation.org_id])).rows[0];
   if (!org) {
-    await db.query(`UPDATE billing_operations SET state = 'failed', updated_at = NOW() WHERE id = $1 AND state = 'processing'`, [operation.id]);
+    await db.query(`UPDATE billing_operations SET state = $1, updated_at = NOW() WHERE id = $2 AND state = 'processing'`, [paid ? 'unknown' : 'failed', operation.id]);
     return (await getBillingOperation(db, operation.org_id, operation.id))!;
   }
   let providerRef: string | null = null;
@@ -113,7 +117,7 @@ export async function fulfillBillingOperation(deps: { db: DbClient; omni: OmniDi
     }
   } catch (error) {
     // A timeout or server error may mean the provider already applied the operation.
-    const state = error instanceof ProviderRequestError && [400, 401, 402, 403, 404, 422].includes(error.status) ? 'failed' : 'unknown';
+    const state = !paid && error instanceof ProviderRequestError && [400, 401, 402, 403, 404, 422].includes(error.status) ? 'failed' : 'unknown';
     await db.query('UPDATE billing_operations SET state = $1, updated_at = NOW() WHERE id = $2 AND state = \'processing\'', [state, operation.id]);
     return (await getBillingOperation(db, operation.org_id, operation.id))!;
   }

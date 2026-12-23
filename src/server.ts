@@ -12,6 +12,8 @@ import { registerAgentRoutes } from './routes/agents.js';
 import { registerNumberRoutes } from './routes/numbers.js';
 import { registerCallRoutes } from './routes/calls.js';
 import { registerCampaignRoutes } from './routes/campaigns.js';
+import { registerPaymentRoutes } from './routes/payments.js';
+import { BillingWorker } from './billing/worker.js';
 
 export async function buildApp(overrides?: {
   config?: AppConfig;
@@ -25,25 +27,27 @@ export async function buildApp(overrides?: {
   const app = Fastify({ logger: config.NODE_ENV !== 'test' });
   app.decorateRequest('auth', null);
   const worker = new ProvisioningWorker({ db, omni, logger: app.log });
+  const billingWorker = new BillingWorker({ db, omni, logger: app.log });
 
   registerHealthRoutes(app);
   registerAuthRoutes(app, db);
   registerOrgRoutes(app, { db, config });
   registerBillingRoutes(app, { db, omni, config });
+  registerPaymentRoutes(app, { db, config });
   registerAgentRoutes(app, { db, omni });
   registerNumberRoutes(app, { db, omni });
   registerCallRoutes(app, { db, omni });
   registerCampaignRoutes(app, { db, omni });
 
   app.addHook('onReady', async () => {
-    if (config.NODE_ENV !== 'test') worker.start();
+    if (config.NODE_ENV !== 'test') { worker.start(); billingWorker.start(); }
   });
   app.addHook('onClose', async () => {
-    await worker.stop();
+    await Promise.all([worker.stop(), billingWorker.stop()]);
     await db.close();
   });
 
-  return { app, db, omni, config, worker };
+  return { app, db, omni, config, worker, billingWorker };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
