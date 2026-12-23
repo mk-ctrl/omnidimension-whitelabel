@@ -106,7 +106,10 @@ export class HttpOmniDimensionClient implements OmniDimensionClient {
   }
 
   async transferCredits(input: TransferCreditsInput): Promise<TransferCreditsResult> {
-    return this.request<TransferCreditsResult>('/reseller/credits/transfer', 'POST', input);
+    const response = z.object({ success: z.literal(true), transfer_ref: z.string().optional() }).parse(await this.request('/reseller/credits/transfer', 'POST', {
+      to_organization_id: numericId(input.to_organization_id), minutes: input.minutes, cost_per_min: input.cost_per_min,
+    }));
+    return { transfer_ref: response.transfer_ref ?? null, minutes_credited: input.minutes };
   }
 
   async setChildConcurrencyLimit(input: SetConcurrencyLimitInput): Promise<void> {

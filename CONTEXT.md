@@ -64,6 +64,7 @@ R2/
 - **Authentication and tenant access:** Signup requires an owner password and creates a session. Users log in with email and password, authenticate using bearer access tokens, rotate refresh tokens, and log out. Organization and billing endpoints enforce the authenticated organization. Owners can invite additional owners or editors with independent credentials; both roles share the same customer organization.
 - **Agent management:** Owners and editors of active organizations can create, list, view, update and delete voice agents and dispatch telephone test calls through Tringflow's authenticated API. The backend selects the matching child account, and the provider holds the agent configuration. PostgreSQL records test call reservations and dispatch outcomes.
 - **Phone numbers and call history:** Customers can discover carrier verification status, search and order numbers, attach/detach agents, release numbers, and retrieve scoped call history and transcripts. Provider purchase idempotency is supplemented by a durable local order record.
+- **Billing reliability:** Minute/line purchases reserve a durable billing operation; line purchases serialize capacity reservations through a singleton PostgreSQL row. A confirmed provider result updates the ledger and organization atomically. Direct purchases are available only in mock development/test environments until payment integration is configured.
 - **Next:** Campaigns, billing concurrency and verified payments, carrier verification submission UI/API, frontend, live reseller integration, email verification and credential recovery, provisioning operations, and post-call usage reconciliation.
 
 ### Authentication and team API
@@ -80,6 +81,8 @@ R2/
 | POST | `/orgs/:orgId/invitations` | Same-organization owner; `email` and optional `role` (`editor` by default). Returns a one-time `token` valid for 24 hours. |
 | POST | `/auth/accept-invitation` | Public; `token` and new `password`. Creates team membership and returns session tokens. |
 | POST | `/billing/minutes`, `/billing/lines` | Same-organization bearer access token; require an active organization. |
+| GET | `/billing/operations/:operationId` | Inspect a tenant's recorded billing operation. |
+| GET | `/billing/summary`, `/billing/transactions` | Read local recorded minutes, allocated lines and transaction history. |
 
 Protected requests send `Authorization: Bearer <accessToken>`. Invitations are returned to the owner for private delivery. Access tokens last 15 minutes and sessions expire after 30 days from login or signup. Refresh rotation invalidates both the previous access and refresh tokens.
 
@@ -139,6 +142,17 @@ Carrier verification requirements and document submission need additional implem
 - Record important design trade-offs and engineering concepts so the reasoning remains available to future contributors and for interview preparation.
 
 ## 6. Changelog
+
+### 2026-12-23 — Atomic capacity reservations and billing operations
+
+**Author:** @mk-ctrl
+
+- Fixed concurrent line-purchase overselling by serializing the short reservation transaction with `SELECT ... FOR UPDATE` on a singleton pool row. Pending and uncertain reservations count against the pool, and one unresolved line addition per organization avoids competing absolute concurrency updates.
+- Provider network calls execute outside the database transaction. Confirmed operations atomically write the local transaction, update the organization, and mark the operation complete. Uncertain requests retain their reservation; duplicate keys replay the local operation without contacting the provider again.
+- Corrected credit-transfer request and response mapping against the documented API; the provider's successful response may omit a transfer reference, which is stored as null.
+- Added local billing summary, operation status and transaction history. The local minutes figure tracks recorded allocations until call-usage reconciliation is implemented.
+- Direct minute and line purchase routes remain available for local mock testing. Live-provider and production requests require verified payment, since a client-supplied amount does not establish that payment occurred.
+- TypeScript and the targeted eight tests passed, including the two-tenant concurrent reservation race, same-key replay, uncertain provider response, and existing authentication/provisioning/billing flows. Remaining work is payment checkout and signed event ingestion, operational reconciliation of held reservations, and actual live-provider verification.
 
 ### 2026-12-23 — Phone number lifecycle and call history
 

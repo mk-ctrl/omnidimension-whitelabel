@@ -90,6 +90,30 @@ CREATE TABLE IF NOT EXISTS transactions (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS billing_line_pool (
+  id INTEGER PRIMARY KEY CHECK (id = 1)
+);
+INSERT INTO billing_line_pool (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS billing_operations (
+  id TEXT PRIMARY KEY,
+  org_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  idempotency_key TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('minutes', 'lines')),
+  units NUMERIC(12, 2) NOT NULL CHECK (units > 0),
+  amount NUMERIC(12, 2) NOT NULL CHECK (amount > 0),
+  currency TEXT NOT NULL CHECK (currency IN ('USD', 'INR')),
+  state TEXT NOT NULL CHECK (state IN ('awaiting_payment', 'processing', 'completed', 'failed', 'unknown')),
+  target_lines INTEGER,
+  provider_ref TEXT,
+  transaction_id TEXT REFERENCES transactions(id),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (org_id, idempotency_key)
+);
+CREATE INDEX IF NOT EXISTS billing_operations_pending_lines_idx ON billing_operations (org_id)
+  WHERE kind = 'lines' AND state IN ('awaiting_payment', 'processing', 'unknown');
+
 CREATE TABLE IF NOT EXISTS test_calls (
   id TEXT PRIMARY KEY,
   org_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,

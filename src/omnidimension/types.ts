@@ -22,7 +22,7 @@ export interface TransferCreditsInput {
 }
 
 export interface TransferCreditsResult {
-  transfer_ref: string;
+  transfer_ref: string | null;
   minutes_credited: number;
 }
 
