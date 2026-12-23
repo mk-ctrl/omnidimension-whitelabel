@@ -13,7 +13,7 @@
 ## 2. Tech Stack (Matched to `unified_platform`)
 - **Runtime:** Node `>=22.19`, TypeScript (ESM), `tsx`
 - **Backend:** `fastify` (v5), `pg` + `@electric-sql/pglite` (local/test Postgres), `zod`
-- **Frontend (planned):** `react` (19), `react-router`, `@tanstack/react-query`, `tailwindcss` (v4), `vite`
+- **Frontend:** `react` (19), `react-router`, `@tanstack/react-query`, `tailwindcss` (v4), `vite`
 - **Testing:** `vitest`
 - **OmniDimension:** HTTP requests using `fetch`, wrapped behind our own `OmniDimensionClient` adapter with a mock implementation for local development and testing.
 
@@ -358,3 +358,14 @@ Carrier verification requirements and document submission need additional implem
 - Chose PostgreSQL for the job queue because enqueueing can be committed atomically with signup. Redis and BullMQ remain options as workload and queue requirements grow.
 - Verified TypeScript compilation and both integration tests, including rollback after a duplicate signup and retention of pending jobs after provider failure.
 - Remaining work includes background job claiming, lease expiration and renewal, retry scheduling, and remote account reconciliation. Provisioning currently executes synchronously during signup.
+
+### 2026-12-23 — Frontend workspace foundation
+
+**Author:** @mk-ctrl
+
+- Added React 19, TypeScript, Vite, Tailwind CSS v4, React Router, TanStack Query, and Lucide under web/. The authorized unified_platform reference uses a charcoal sidebar, indigo highlights, compact panels, and the TringFlow mark; the voice workspace follows that visual language.
+- Implemented login, signup, invitations, provisioning polling, logout, and bearer authentication with a shared token refresh. Sessions use per-tab session storage.
+- Added initial API-backed overview, agent lifecycle, phone inventory and assignment, carrier verification and document submission, campaigns and progress, usage, PDF library/attachments, call history and hosted checkout screens. No live calls, purchases, or payments were performed.
+- Vite forwards /api to port 3000; no backend route contracts changed. Production hosting needs a same-origin proxy and SPA fallback.
+- Verified frontend TypeScript and production build, plus the backend suite (22 passing, 1 skipped standalone PostgreSQL test; 2 frontend API client tests passing). Localhost access from the sandbox could not reach separately started Vite/Fastify processes; full browser workflow verification remains outstanding.
+- Next milestone: voice and test-call controls, pagination, carrier-specific conditional fields, durable retries and uncertain-operation recovery, checkout return experience, and mock browser verification.

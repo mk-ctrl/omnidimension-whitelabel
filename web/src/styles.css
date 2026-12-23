@@ -1,0 +1,130 @@
+@import "tailwindcss";
+:root {
+  font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+  color: #18181b;
+  background: #f3f4f8;
+  font-size: 14px;
+}
+body {
+  margin: 0;
+}
+button,
+input,
+textarea,
+select {
+  font: inherit;
+}
+button,
+a {
+  cursor: pointer;
+}
+button:disabled {
+  cursor: wait;
+  opacity: 0.55;
+}
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid #6366f1;
+  outline-offset: 2px;
+}
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border: 1px solid #d4d4d8;
+  background: white;
+  border-radius: 7px;
+  padding: 8px 13px;
+  font-weight: 500;
+  font-size: 13px;
+}
+.btn:hover {
+  background: #f4f4f5;
+}
+.primary {
+  background: #4338ca;
+  color: white;
+  border-color: #4338ca;
+}
+.primary:hover {
+  background: #3730a3;
+}
+.panel {
+  background: white;
+  border: 1px solid #e6e6e9;
+  border-radius: 10px;
+  box-shadow: 0 1px 3px #18181b08;
+  padding: 20px;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.field input,
+.field select,
+.field textarea,
+.control {
+  width: 100%;
+  border: 1px solid #d4d4d8;
+  border-radius: 7px;
+  padding: 9px 11px;
+  background: white;
+  color: #18181b;
+  font-weight: 400;
+}
+.muted {
+  color: #71717a;
+}
+.table-wrap {
+  overflow-x: auto;
+}
+table {
+  width: 100%;
+  text-align: left;
+  border-collapse: collapse;
+  white-space: nowrap;
+}
+th {
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: 11px;
+  font-weight: 600;
+  color: #71717a;
+}
+td,
+th {
+  padding: 12px 14px;
+  border-bottom: 1px solid #e6e6e9;
+}
+tbody tr:last-child td {
+  border-bottom: 0;
+}
+.badge {
+  background: #eef0fb;
+  color: #4338ca;
+  padding: 3px 9px;
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 500;
+}
+.sidebar {
+  background: #111114;
+}
+.canvas {
+  background:
+    radial-gradient(700px 350px at 100% 0%, #e7e9fa, transparent 70%), #f3f4f8;
+}
+.error {
+  background: #fdeeec;
+  color: #b42318;
+  border: 1px solid #f7c8c2;
+  padding: 10px 12px;
+  border-radius: 7px;
+}
