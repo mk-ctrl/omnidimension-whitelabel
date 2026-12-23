@@ -68,6 +68,11 @@ describe('Tenant-scoped agent management and test calls', () => {
       const call = await app.inject({ method: 'GET', url: `/test-calls/${callId}`, headers: auth(first.accessToken) });
       expect(call.json()).toMatchObject({ status: 'dispatched', result: { status: 'completed', durationSeconds: 10 } });
       expect(await app.inject({ method: 'GET', url: `/test-calls/${callId}`, headers: auth(second.accessToken) })).toMatchObject({ statusCode: 404 });
+      const history = await app.inject({ method: 'GET', url: `/calls?agentId=${agent.id}`, headers: auth(first.accessToken) });
+      expect(history.json()).toMatchObject({ total: 1, calls: [{ status: 'completed', toNumber: callPayload.phoneNumber }] });
+      const historyId = history.json().calls[0].id;
+      expect((await app.inject({ method: 'GET', url: `/calls/${historyId}`, headers: auth(first.accessToken) })).json()).toMatchObject({ transcript: [{ speaker: 'agent' }] });
+      expect(await app.inject({ method: 'GET', url: `/calls/${historyId}`, headers: auth(second.accessToken) })).toMatchObject({ statusCode: 404 });
       expect(await app.inject({ method: 'POST', url: callUrl, headers: auth(first.accessToken, 'first-test'), payload: { phoneNumber: '+15550100456' } })).toMatchObject({ statusCode: 409 });
 
       dispatch.mockRejectedValueOnce(new Error('Connection lost'));

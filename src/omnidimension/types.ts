@@ -77,6 +77,72 @@ export interface TestCallResult {
   transcript: { speaker: 'caller' | 'agent'; text: string }[];
 }
 
+export type NumberRegion = 'IN' | 'US';
+
+export interface NumberSearch {
+  region: NumberRegion;
+  carrier: string;
+  pattern?: string;
+  page: number;
+  pageSize: number;
+}
+
+export interface AvailableNumber {
+  phoneNumber: string;
+  monthlyRentalUsd: number;
+  validityDays: number;
+  kycRequired: boolean;
+}
+
+export interface NumberPurchase {
+  region: NumberRegion;
+  carrier: string;
+  phoneNumber: string;
+}
+
+export interface NumberPurchaseResult {
+  orderId: string;
+  phoneNumber: string;
+  amountUsd: number;
+}
+
+export interface OwnedNumber {
+  id: string;
+  name: string;
+  phoneNumber: string;
+  region: string | null;
+  agentId: string | null;
+  source: string | null;
+  expiresAt: string | null;
+}
+
+export interface VerificationStatus {
+  region: NumberRegion;
+  carrier: string;
+  label: string;
+  required: boolean;
+  canPurchase: boolean;
+  status: string;
+  nextStep: string | null;
+  reviewStatus: string | null;
+}
+
+export interface CallSummary {
+  id: string;
+  agentName: string;
+  status: string;
+  direction: string | null;
+  fromNumber: string | null;
+  toNumber: string | null;
+  startedAt: string | null;
+  durationSeconds: number | null;
+}
+
+export interface CallDetail extends CallSummary {
+  transcript: TestCallResult['transcript'];
+  sentiment: string | null;
+}
+
 export interface OmniDimensionClient {
   findChildUserByEmail(email: string): Promise<CreateChildUserResult | null>;
   createChildUser(input: CreateChildUserInput): Promise<CreateChildUserResult>;
@@ -90,4 +156,13 @@ export interface OmniDimensionClient {
   deleteAgent(account: AgentAccount, agentId: string): Promise<void>;
   dispatchTestCall(account: AgentAccount, agentId: string, phoneNumber: string, testCallId: string): Promise<string>;
   getTestCallResult(account: AgentAccount, agentId: string, requestId: string): Promise<TestCallResult | null>;
+  listPhoneNumbers(account: AgentAccount, page: number, pageSize: number): Promise<OwnedNumber[]>;
+  searchPhoneNumbers(account: AgentAccount, search: NumberSearch): Promise<{ numbers: AvailableNumber[]; total: number }>;
+  purchasePhoneNumber(account: AgentAccount, purchase: NumberPurchase, idempotencyKey: string): Promise<NumberPurchaseResult>;
+  attachPhoneNumber(account: AgentAccount, numberId: string, agentId: string): Promise<void>;
+  detachPhoneNumber(account: AgentAccount, numberId: string): Promise<void>;
+  releasePhoneNumber(account: AgentAccount, numberId: string): Promise<void>;
+  getVerificationStatus(account: AgentAccount): Promise<VerificationStatus[]>;
+  listCallHistory(account: AgentAccount, page: number, pageSize: number, agentId?: string): Promise<{ calls: CallSummary[]; total: number }>;
+  getCallHistoryDetail(account: AgentAccount, callId: string): Promise<CallDetail | null>;
 }

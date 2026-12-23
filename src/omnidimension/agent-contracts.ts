@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { AgentDetail, AgentSettings, TestCallResult } from './types.js';
+import type { AgentDetail, AgentSettings, CallDetail, CallSummary, TestCallResult } from './types.js';
 
 const id = z.union([z.number().int().positive(), z.string().regex(/^[1-9]\d*$/)]).transform(String);
 const optionalText = z.union([z.string(), z.literal(false), z.null()]).optional();
@@ -83,6 +83,25 @@ export const callLogListSchema = z.object({
   })),
   total_records: z.number().int().nonnegative(),
 });
+
+const callHistoryEntry = callLogListSchema.shape.call_log_data.element.extend({
+  id, bot_name: optionalText, call_direction: optionalText, from_number: optionalText,
+  to_number: optionalText, time_of_call: optionalText, sentiment_score: optionalText,
+});
+
+export const callHistorySchema = z.object({
+  call_log_data: z.array(callHistoryEntry), total_records: z.number().int().nonnegative(),
+});
+
+export function mapCallSummary(log: z.infer<typeof callHistoryEntry>): CallSummary {
+  return { id: log.id, agentName: log.bot_name || '', status: log.call_status, direction: log.call_direction || null,
+    fromNumber: log.from_number || null, toNumber: log.to_number || null, startedAt: log.time_of_call || null,
+    durationSeconds: log.call_duration_in_seconds ?? null };
+}
+
+export function mapCallDetail(log: z.infer<typeof callHistoryEntry>): CallDetail {
+  return { ...mapCallSummary(log), transcript: mapCallResult(log).transcript, sentiment: log.sentiment_score || null };
+}
 
 export function mapCallResult(log: z.infer<typeof callLogListSchema>['call_log_data'][number]): TestCallResult {
   const transcript: TestCallResult['transcript'] = [];

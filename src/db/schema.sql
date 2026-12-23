@@ -103,6 +103,22 @@ CREATE TABLE IF NOT EXISTS test_calls (
   UNIQUE (org_id, idempotency_key)
 );
 
+CREATE TABLE IF NOT EXISTS phone_number_orders (
+  id TEXT PRIMARY KEY,
+  org_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  idempotency_key TEXT NOT NULL,
+  region TEXT NOT NULL CHECK (region IN ('IN', 'US')),
+  carrier TEXT NOT NULL,
+  phone_number TEXT NOT NULL,
+  provider_order_id TEXT,
+  amount_usd NUMERIC(12, 4),
+  lease_token TEXT,
+  locked_until TIMESTAMPTZ,
+  completed_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (org_id, idempotency_key)
+);
+
 CREATE TABLE IF NOT EXISTS audit_log (
   id TEXT PRIMARY KEY,
   org_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,

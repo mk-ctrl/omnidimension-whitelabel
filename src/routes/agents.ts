@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
-import { authenticate } from '../auth/sessions.js';
 import type { DbClient } from '../db/client.js';
 import { ProviderRequestError } from '../omnidimension/client.js';
-import type { AgentAccount, OmniDimensionClient, TestCallResult } from '../omnidimension/types.js';
+import type { OmniDimensionClient, TestCallResult } from '../omnidimension/types.js';
+import { idempotencySchema, installVoiceScope, paginationSchema, providerIdSchema as agentIdSchema } from './voice-scope.js';
 
 const instructionsSchema = z.array(z.object({
   title: z.string().trim().min(1).max(100),
@@ -26,25 +26,7 @@ const agentSchema = z.object({
 }).strict();
 
 const updateSchema = agentSchema.partial().refine((settings) => Object.keys(settings).length > 0, 'At least one setting is required');
-const paginationSchema = z.object({
-  page: z.coerce.number().int().positive().max(100_000).default(1),
-  pageSize: z.coerce.number().int().min(1).max(150).default(30),
-});
-const agentIdSchema = z.string().regex(/^[1-9]\d*$/).refine((value) => Number.isSafeInteger(Number(value)));
-const idempotencySchema = z.string().regex(/^[A-Za-z0-9._-]{1,128}$/);
 const testCallSchema = z.object({ phoneNumber: z.string().regex(/^\+[1-9]\d{6,14}$/) }).strict();
-
-interface ActiveAccount extends AgentAccount {
-  orgId: string;
-  linesPurchased: number;
-  minutesBalance: string;
-}
-
-declare module 'fastify' {
-  interface FastifyRequest {
-    agentAccount: ActiveAccount | null;
-  }
-}
 
 interface TestCallRow {
   id: string;
@@ -72,34 +54,7 @@ function replayCall(reply: FastifyReply, call: TestCallRow, agentId: string, pho
 
 export function registerAgentRoutes(app: FastifyInstance, deps: { db: DbClient; omni: OmniDimensionClient }) {
   app.register(async (routes) => {
-    routes.decorateRequest('agentAccount', null);
-    routes.addHook('preHandler', authenticate(deps.db));
-    routes.addHook('preHandler', async (request, reply) => {
-      const { rows } = await deps.db.query<ActiveAccount>(
-        `SELECT id AS "orgId", omni_user_id AS "userId", omni_org_id AS "organizationId",
-                lines_purchased AS "linesPurchased", minutes_balance AS "minutesBalance"
-         FROM organizations WHERE id = $1 AND status = 'active'
-           AND omni_user_id IS NOT NULL AND omni_org_id IS NOT NULL`,
-        [request.auth!.orgId],
-      );
-      if (!rows[0]) return reply.status(409).send({ error: 'Organization provisioning is incomplete' });
-      request.agentAccount = rows[0];
-    });
-
-    routes.setErrorHandler((error, request, reply) => {
-      if (error instanceof Error && 'statusCode' in error && typeof error.statusCode === 'number' && error.statusCode >= 400 && error.statusCode < 500) {
-        return reply.status(error.statusCode).send({ error: 'Invalid request' });
-      }
-      if (error instanceof ProviderRequestError) {
-        if (error.status === 404) return reply.status(404).send({ error: 'Agent not found' });
-        if (error.status === 409) return reply.status(409).send({ error: 'Request conflicts with an existing operation' });
-        if (error.status === 400 || error.status === 422) return reply.status(400).send({ error: 'Agent settings or request were rejected' });
-        if (error.status === 402) return reply.status(402).send({ error: 'Insufficient balance' });
-        if (error.status === 429) return reply.status(429).send({ error: 'Too many requests' });
-      }
-      request.log.error({ err: error }, 'Agent operation failed');
-      return reply.status(502).send({ error: 'Voice service is temporarily unavailable' });
-    });
+    installVoiceScope(routes, deps.db);
 
     routes.post('/agents', async (request, reply) => {
       const settings = agentSchema.safeParse(request.body);

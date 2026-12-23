@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { agentDetailSchema, agentListSchema, agentMutationSchema, agentRequest, callLogListSchema, dispatchSchema, mapAgentDetail, mapCallResult, numericId } from './agent-contracts.js';
+import { agentDetailSchema, agentListSchema, agentMutationSchema, agentRequest, callHistorySchema, callLogListSchema, dispatchSchema, mapAgentDetail, mapCallDetail, mapCallResult, mapCallSummary, numericId } from './agent-contracts.js';
+import { mapOwnedNumber, mapVerification, numberAttachmentSchema, numberPurchaseSchema, numberSearchSchema, ownedNumbersSchema, verificationStatusSchema } from './number-contracts.js';
 import type {
   AgentAccount,
   AgentDetail,
   AgentSettings,
   AgentSummary,
+  CallDetail,
   CreateChildUserInput,
   CreateChildUserResult,
   OmniDimensionClient,
@@ -13,6 +15,10 @@ import type {
   TransferCreditsInput,
   TransferCreditsResult,
   TestCallResult,
+  NumberPurchase,
+  NumberPurchaseResult,
+  NumberSearch,
+  OwnedNumber,
 } from './types.js';
 
 const providerId = z.union([z.string().min(1), z.number().int()]).transform(String);
@@ -171,14 +177,88 @@ export class HttpOmniDimensionClient implements OmniDimensionClient {
     });
     return log ? mapCallResult(log) : null;
   }
+
+  async listPhoneNumbers(account: AgentAccount, page: number, pageSize: number) {
+    const result = ownedNumbersSchema.parse(await this.request(
+      `/phone_number/list?user_id=${numericId(account.userId)}&pageno=${page}&pagesize=${pageSize}`, 'GET',
+    ));
+    if (result.phone_numbers.some((number) => number.user_id !== account.userId)) throw new Error('Unexpected phone number ownership');
+    return result.phone_numbers.map(mapOwnedNumber);
+  }
+
+  async searchPhoneNumbers(account: AgentAccount, search: NumberSearch) {
+    const query = new URLSearchParams({ user_id: String(numericId(account.userId)), region: search.region, carrier: search.carrier,
+      page: String(search.page), limit: String(search.pageSize) });
+    if (search.pattern) query.set('pattern', search.pattern);
+    const result = numberSearchSchema.parse(await this.request(`/phone_number/search?${query}`, 'GET'));
+    if (result.region !== search.region || result.carrier !== search.carrier) throw new Error('Unexpected number search region or carrier');
+    return { numbers: result.numbers.map((number) => ({ phoneNumber: number.phone_number, monthlyRentalUsd: number.monthly_rental_usd,
+      validityDays: number.validity_days, kycRequired: number.kyc_required })), total: result.total };
+  }
+
+  async purchasePhoneNumber(account: AgentAccount, purchase: NumberPurchase, idempotencyKey: string): Promise<NumberPurchaseResult> {
+    const result = numberPurchaseSchema.parse(await this.request('/phone_number/purchase', 'POST', {
+      user_id: numericId(account.userId), region: purchase.region, carrier: purchase.carrier, phone_number: purchase.phoneNumber,
+    }, { 'Idempotency-Key': idempotencyKey }));
+    if (result.phone_number !== purchase.phoneNumber) throw new Error('Unexpected purchased phone number');
+    return { orderId: result.order_id, phoneNumber: result.phone_number, amountUsd: result.amount };
+  }
+
+  async attachPhoneNumber(account: AgentAccount, numberId: string, agentId: string): Promise<void> {
+    const result = numberAttachmentSchema.parse(await this.request('/phone_number/attach', 'POST', {
+      user_id: numericId(account.userId), phone_number_id: numericId(numberId), agent_id: numericId(agentId),
+    }));
+    if (result.phone_number_id !== numberId) throw new Error('Unexpected attached number');
+  }
+
+  async detachPhoneNumber(account: AgentAccount, numberId: string): Promise<void> {
+    const result = numberAttachmentSchema.parse(await this.request('/phone_number/detach', 'POST', {
+      user_id: numericId(account.userId), phone_number_id: numericId(numberId),
+    }));
+    if (result.phone_number_id !== numberId) throw new Error('Unexpected detached number');
+  }
+
+  async releasePhoneNumber(account: AgentAccount, numberId: string): Promise<void> {
+    const result = await this.request('/phone_number/release', 'POST', { user_id: numericId(account.userId), phone_number_id: numericId(numberId) });
+    z.object({ success: z.literal(true) }).parse(result);
+  }
+
+  async getVerificationStatus(account: AgentAccount) {
+    const result = verificationStatusSchema.parse(await this.request(`/reseller/kyc/status?user_id=${numericId(account.userId)}`, 'GET'));
+    if (result.user_id !== account.userId) throw new Error('Unexpected verification account');
+    return result.regions.map(mapVerification);
+  }
+
+  async listCallHistory(account: AgentAccount, page: number, pageSize: number, agentId?: string) {
+    const filter = agentId ? `&agentid=${numericId(agentId)}` : '';
+    const result = callHistorySchema.parse(await this.request(
+      `/calls/logs?user_id=${numericId(account.userId)}&pageno=${page}&pagesize=${pageSize}${filter}`, 'GET',
+    ));
+    return { calls: result.call_log_data.map(mapCallSummary), total: result.total_records };
+  }
+
+  async getCallHistoryDetail(account: AgentAccount, callId: string): Promise<CallDetail | null> {
+    try {
+      const result = callHistorySchema.parse(await this.request(`/calls/logs/${numericId(callId)}?user_id=${numericId(account.userId)}`, 'GET'));
+      const log = result.call_log_data.find((entry) => entry.id === callId);
+      return log ? mapCallDetail(log) : null;
+    } catch (error) {
+      if (error instanceof ProviderRequestError && error.status === 404) return null;
+      throw error;
+    }
+  }
 }
 
 export class MockOmniDimensionClient implements OmniDimensionClient {
   private readonly children = new Map<string, CreateChildUserResult>();
   private readonly agents = new Map<string, { account: AgentAccount; detail: AgentDetail }>();
   private readonly agentRequests = new Map<string, { fingerprint: string; result: AgentSummary }>();
-  private readonly calls = new Map<string, { account: AgentAccount; agentId: string; result: TestCallResult }>();
+  private readonly calls = new Map<string, { account: AgentAccount; agentId: string; result: TestCallResult; detail: CallDetail }>();
+  private readonly numbers = new Map<string, { account: AgentAccount; number: OwnedNumber }>();
+  private readonly numberOrders = new Map<string, NumberPurchaseResult>();
   private nextAgentId = 1;
+  private nextNumberId = 1;
+  private nextCallId = 1;
 
   private ownsAgent(account: AgentAccount, agentId: string) {
     const agent = this.agents.get(agentId);
@@ -255,13 +335,17 @@ export class MockOmniDimensionClient implements OmniDimensionClient {
     this.agents.delete(agentId);
   }
 
-  async dispatchTestCall(account: AgentAccount, agentId: string, _phoneNumber: string, testCallId: string): Promise<string> {
-    if (!this.ownsAgent(account, agentId)) throw new ProviderRequestError(404, 'Agent not found');
+  async dispatchTestCall(account: AgentAccount, agentId: string, phoneNumber: string, testCallId: string): Promise<string> {
+    const agent = this.ownsAgent(account, agentId);
+    if (!agent) throw new ProviderRequestError(404, 'Agent not found');
     const requestId = `mock_call_${testCallId}`;
-    this.calls.set(requestId, { account, agentId, result: {
+    const result: TestCallResult = {
       status: 'completed', durationSeconds: 10,
       transcript: [{ speaker: 'agent', text: 'This is a simulated test call.' }],
-    } });
+    };
+    this.calls.set(requestId, { account, agentId, result, detail: { id: String(this.nextCallId++), agentName: agent.detail.name,
+      status: result.status, direction: 'outbound', fromNumber: null, toNumber: phoneNumber, startedAt: new Date().toISOString(),
+      durationSeconds: result.durationSeconds, transcript: result.transcript, sentiment: null } });
     return requestId;
   }
 
@@ -269,5 +353,72 @@ export class MockOmniDimensionClient implements OmniDimensionClient {
     const call = this.calls.get(requestId);
     return call?.account.userId === account.userId && call.account.organizationId === account.organizationId && call.agentId === agentId
       ? call.result : null;
+  }
+
+  async listPhoneNumbers(account: AgentAccount, page: number, pageSize: number) {
+    return [...this.numbers.values()].filter((entry) => entry.account.userId === account.userId && entry.account.organizationId === account.organizationId)
+      .slice((page - 1) * pageSize, page * pageSize).map(({ number }) => ({ ...number }));
+  }
+
+  async searchPhoneNumbers(_account: AgentAccount, search: NumberSearch) {
+    const source = search.region === 'US' ? ['+15550100101', '+15550100102'] : ['+911155500101', '+911155500102'];
+    const available = source.filter((phoneNumber) => ![...this.numbers.values()].some((entry) => entry.number.phoneNumber === phoneNumber))
+      .filter((phoneNumber) => !search.pattern || phoneNumber.includes(search.pattern));
+    return { numbers: available.slice((search.page - 1) * search.pageSize, search.page * search.pageSize)
+      .map((phoneNumber) => ({ phoneNumber, monthlyRentalUsd: 5, validityDays: 30, kycRequired: true })), total: available.length };
+  }
+
+  async purchasePhoneNumber(account: AgentAccount, purchase: NumberPurchase, idempotencyKey: string): Promise<NumberPurchaseResult> {
+    const key = `${account.userId}:${idempotencyKey}`;
+    const existing = this.numberOrders.get(key);
+    if (existing) return existing;
+    const available = await this.searchPhoneNumbers(account, { ...purchase, page: 1, pageSize: 150 });
+    if (!available.numbers.some((number) => number.phoneNumber === purchase.phoneNumber) ||
+        [...this.numbers.values()].some((entry) => entry.number.phoneNumber === purchase.phoneNumber)) throw new ProviderRequestError(409, 'Number unavailable');
+    const numberId = String(this.nextNumberId++);
+    this.numbers.set(numberId, { account, number: { id: numberId, name: purchase.phoneNumber, phoneNumber: purchase.phoneNumber,
+      region: purchase.region, agentId: null, source: 'purchased', expiresAt: null } });
+    const result = { orderId: numberId, phoneNumber: purchase.phoneNumber, amountUsd: 5 };
+    this.numberOrders.set(key, result);
+    return result;
+  }
+
+  private ownedPhoneNumber(account: AgentAccount, numberId: string) {
+    const entry = this.numbers.get(numberId);
+    if (entry?.account.userId !== account.userId || entry.account.organizationId !== account.organizationId) {
+      throw new ProviderRequestError(404, 'Phone number not found');
+    }
+    return entry.number;
+  }
+
+  async attachPhoneNumber(account: AgentAccount, numberId: string, agentId: string): Promise<void> {
+    const number = this.ownedPhoneNumber(account, numberId);
+    if (!this.ownsAgent(account, agentId)) throw new ProviderRequestError(404, 'Agent not found');
+    number.agentId = agentId;
+  }
+
+  async detachPhoneNumber(account: AgentAccount, numberId: string): Promise<void> {
+    this.ownedPhoneNumber(account, numberId).agentId = null;
+  }
+
+  async releasePhoneNumber(account: AgentAccount, numberId: string): Promise<void> {
+    this.ownedPhoneNumber(account, numberId);
+    this.numbers.delete(numberId);
+  }
+
+  async getVerificationStatus(_account: AgentAccount) {
+    return ([['IN', 'carrier-1'], ['US', 'carrier-us']] as const).map(([region, carrier]) => ({ region, carrier, label: carrier,
+      required: true, canPurchase: true, status: 'completed', nextStep: null, reviewStatus: null }));
+  }
+
+  async listCallHistory(account: AgentAccount, page: number, pageSize: number, agentId?: string) {
+    const calls = [...this.calls.values()].filter((call) => call.account.userId === account.userId && call.account.organizationId === account.organizationId
+      && (!agentId || call.agentId === agentId)).reverse().map(({ detail: { transcript: _transcript, sentiment: _sentiment, ...summary } }) => summary);
+    return { calls: calls.slice((page - 1) * pageSize, page * pageSize), total: calls.length };
+  }
+
+  async getCallHistoryDetail(account: AgentAccount, callId: string) {
+    return [...this.calls.values()].find((call) => call.detail.id === callId && call.account.userId === account.userId
+      && call.account.organizationId === account.organizationId)?.detail ?? null;
   }
 }

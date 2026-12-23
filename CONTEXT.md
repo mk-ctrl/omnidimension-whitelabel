@@ -37,12 +37,16 @@ R2/
 │   ├── omnidimension/
 │   │   ├── types.ts            # Typed request/response contracts
 │   │   ├── agent-contracts.ts  # Provider agent and call payload validation/mapping
+│   │   ├── number-contracts.ts # Number inventory, purchases and verification contracts
 │   │   ├── client.ts           # OmniDimensionClient interface + HTTP & Mock implementations
 │   │   ├── provision.ts        # Reusable organization provisioning operation
 │   │   ├── worker.ts           # PostgreSQL job claiming, lease renewal, and retries
 │   │   └── index.ts            # Factory selecting HTTP vs Mock based on env
 │   └── routes/
 │       ├── agents.ts           # Tenant-scoped agent CRUD and test calls
+│       ├── numbers.ts          # Phone number search, purchase and assignment
+│       ├── calls.ts            # Paginated call history and transcripts
+│       ├── voice-scope.ts      # Shared authentication and child account scope
 │       ├── auth.ts             # Login, refresh, logout, identity and invitation acceptance
 │       ├── health.ts           # GET /health
 │       ├── orgs.ts             # Stage 1: Signup & org setup + child provisioning
@@ -59,7 +63,8 @@ R2/
 - **Provisioning reliability:** Signup atomically creates the organization, owner, and job, then returns `201` with `provisioning`. A background worker claims jobs using row locks, maintains a renewable lease and retries with backoff and jitter. `GET /orgs/:orgId/status` reports `provisioning`, `active`, or `provisioning_failed` for the provisioning lifecycle.
 - **Authentication and tenant access:** Signup requires an owner password and creates a session. Users log in with email and password, authenticate using bearer access tokens, rotate refresh tokens, and log out. Organization and billing endpoints enforce the authenticated organization. Owners can invite additional owners or editors with independent credentials; both roles share the same customer organization.
 - **Agent management:** Owners and editors of active organizations can create, list, view, update and delete voice agents and dispatch telephone test calls through Tringflow's authenticated API. The backend selects the matching child account, and the provider holds the agent configuration. PostgreSQL records test call reservations and dispatch outcomes.
-- **Next:** Build the Tringflow login/team and agent-management frontend, validate the live reseller integration, add verified email delivery and credential recovery, operational recovery for exhausted provisioning jobs, payment webhooks, and post-call usage reconciliation.
+- **Phone numbers and call history:** Customers can discover carrier verification status, search and order numbers, attach/detach agents, release numbers, and retrieve scoped call history and transcripts. Provider purchase idempotency is supplemented by a durable local order record.
+- **Next:** Campaigns, billing concurrency and verified payments, carrier verification submission UI/API, frontend, live reseller integration, email verification and credential recovery, provisioning operations, and post-call usage reconciliation.
 
 ### Authentication and team API
 
@@ -106,6 +111,25 @@ Example agent creation body:
 
 An optional `voice` object takes `provider`, `voiceId`, and optional `speechSpeed` (0.5–2). Omitting voice settings uses the child's provider defaults. Language names and voice identifiers must be supported by the provider. Clients should reuse the same idempotency key for retries of an operation and generate a new key for intentional new actions. Agent creation uses the provider's documented 24-hour idempotency window. Test-call reservations persist in PostgreSQL. A call status of `unknown` means dispatch was uncertain; it must be checked before intentionally starting another call. `result` is `null` while a matching call log is unavailable.
 
+### Phone numbers and call history API
+
+All endpoints require an authenticated active organization. Number rentals are charged by OmniDimension against the linked child balance in USD.
+
+| Method | Route | Purpose |
+| --- | --- | --- |
+| GET | `/numbers/verification` | Carrier discovery, verification status and whether purchasing is allowed. |
+| GET | `/numbers/search?region=US&carrier=carrier-us` | Search the carrier's inventory; optional `pattern`, `page`, `pageSize`. |
+| GET | `/numbers` | List owned numbers with pagination. |
+| POST | `/numbers/purchase` | Buy `{region, carrier, phoneNumber}` with `Idempotency-Key`; replay the same key and payload after a timeout. |
+| GET | `/numbers/orders/:orderId` | Inspect a local order by its ID. |
+| PUT | `/numbers/:numberId/agent` | Attach `{agentId}` to the number. |
+| DELETE | `/numbers/:numberId/agent` | Detach the number from its agent. |
+| DELETE | `/numbers/:numberId` | Release the purchased number back to the provider. |
+| GET | `/calls` | Paginated call logs; optional `agentId`, `page`, `pageSize`. |
+| GET | `/calls/:callId` | Call outcome, direction, duration and structured transcript. |
+
+Carrier verification requirements and document submission need additional implementation before an unverified customer can complete KYC solely through Tringflow. The provider itself enforces the verification and wallet checks on purchase.
+
 ## 5. Engineering Documentation Practice
 
 - Every code, schema, test, dependency, configuration, or architecture change must include a corresponding update to `CONTEXT.md` in the same commit.
@@ -115,6 +139,17 @@ An optional `voice` object takes `provider`, `voiceId`, and optional `speechSpee
 - Record important design trade-offs and engineering concepts so the reasoning remains available to future contributors and for interview preparation.
 
 ## 6. Changelog
+
+### 2026-12-23 — Phone number lifecycle and call history
+
+**Author:** @mk-ctrl
+
+- Added tenant-scoped carrier verification status, number inventory search, purchase, listing, attachment, detachment and release. Responses exclude provider credentials and internal fields.
+- Record number purchase requests in PostgreSQL, enforce one key per organization/payload, and claim in-flight orders with a lease. A lost response can retry with the same provider idempotency key; a completed local order is replayed without another charge.
+- Added paginated call history and detailed structured transcripts using the authenticated organization scope. Reused the existing agent and call integration, and extracted shared voice route authentication/pagination.
+- Verified TypeScript and all 11 tests, including the provider HTTP request contracts, lost purchase response recovery, cross-tenant access rejection, and existing agent/auth/provisioning/billing behavior.
+- Live reseller credentials, full carrier verification submission (including sensitive documents), auto-renew settings, provider-specific number ownership edge cases and billing reconciliation remain to be validated. No live numbers were purchased and no calls were placed.
+- Provider references: [number shop](https://docs.omnidim.io/docs/reseller/your-clients/numbers), [number list](https://docs.omnidim.io/docs/api-reference/phone-numbers/listPhoneNumbers), [purchase](https://docs.omnidim.io/docs/api-reference/phone-numbers/purchasePhoneNumber), [verification](https://docs.omnidim.io/docs/reseller/your-clients/verification), [call logs](https://docs.omnidim.io/docs/api-reference/calls/listCallLogs).
 
 ### 2026-12-21 — White-label agent management and telephone test calls
 
