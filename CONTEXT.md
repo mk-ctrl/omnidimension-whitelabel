@@ -44,6 +44,9 @@ R2/
 │   │   ├── agent-contracts.ts  # Provider agent and call payload validation/mapping
 │   │   ├── number-contracts.ts # Number inventory, purchases and verification contracts
 │   │   ├── campaign-contracts.ts # Bulk campaign payloads and progress mapping
+│   │   ├── usage-contracts.ts  # Customer-facing usage and wallet mapping
+│   │   ├── verification-contracts.ts # Carrier step definitions and response validation
+│   │   ├── knowledge-contracts.ts # PDF library and voice catalog mapping
 │   │   ├── client.ts           # OmniDimensionClient interface + HTTP & Mock implementations
 │   │   ├── provision.ts        # Reusable organization provisioning operation
 │   │   ├── worker.ts           # PostgreSQL job claiming, lease renewal, and retries
@@ -54,6 +57,9 @@ R2/
 │       ├── calls.ts            # Paginated call history and transcripts
 │       ├── campaigns.ts        # Draft creation, campaign actions and progress
 │       ├── payments.ts         # Hosted checkout and signed webhooks
+│       ├── usage.ts            # Tenant-scoped provider usage
+│       ├── verification.ts     # KYC requirements, submissions and document relay
+│       ├── knowledge.ts        # PDF library and voice catalog
 │       ├── voice-scope.ts      # Shared authentication and child account scope
 │       ├── auth.ts             # Login, refresh, logout, identity and invitation acceptance
 │       ├── health.ts           # GET /health
@@ -62,7 +68,16 @@ R2/
 └── test/
     ├── agents.test.ts          # Agent lifecycle, tenant isolation and call deduplication
     ├── auth.test.ts            # Authentication, token rotation, membership and tenant isolation
+    ├── billing.test.ts         # Concurrent reservation and provider uncertainty
+    ├── campaigns.test.ts       # Draft lifecycle, isolation and contact pagination
+    ├── knowledge.test.ts       # Library and attachment lifecycle
+    ├── numbers.test.ts         # Number ownership, purchase and recovery
     ├── omnidimension-agents.test.ts # HTTP adapter contract tests
+    ├── omnidimension-numbers.test.ts # Number/call HTTP adapter contracts
+    ├── payments.test.ts        # Hosted checkout, signature and worker fulfillment
+    ├── postgres.integration.test.ts # Optional standalone PostgreSQL integration
+    ├── usage.test.ts           # Scoped usage reports
+    ├── verification.test.ts    # Carrier verification and document forwarding
     └── phase1.test.ts          # Org setup, background provisioning and billing/oversell guard
 ```
 
@@ -75,6 +90,7 @@ R2/
 - **Phone numbers and call history:** Customers can discover carrier verification status and requirements, submit verification steps and documents, search and order numbers, attach/detach agents, release numbers, and retrieve scoped call history and transcripts. Provider purchase idempotency is supplemented by a durable local order record.
 - **Billing reliability:** Minute/line purchases reserve a durable billing operation; line purchases serialize capacity reservations through a singleton PostgreSQL row. A confirmed provider result updates the ledger and organization atomically. Direct purchases are limited to simulated development/test environments.
 - **Verified payments:** USD checkout uses Stripe Checkout and INR uses Razorpay Standard Payment Links. Server-configured integer minor-unit prices determine the quote. Signed webhooks atomically record payment and queue fulfillment, which a separate PostgreSQL-backed worker processes. Gateway configuration and approved prices must be supplied before enabling checkout.
+- **Deployment and database:** Production requires an explicit PostgreSQL connection and provider configuration. The standalone PostgreSQL 16 concurrency integration test is opt-in using `TRINGFLOW_TEST_DATABASE_URL` against a dedicated disposable database. Embedded PGlite remains available for local development and the default suite.
 - **Campaigns:** Active organizations can create draft outbound campaigns with contact variables, list and inspect campaigns, explicitly start, pause or resume them, and fetch live progress. Draft creation reserves a PostgreSQL idempotency key before contacting the provider.
 - **Usage and contact results:** Customers can read their provider-reported USD balance, usage minutes, call count and total spend for a selected period, as well as cursor-paginated campaign contact outcomes linked to scoped call history.
 - **Next:** Payment reconciliation/refunds and sandbox verification, campaign scheduling, frontend including carrier verification forms, live reseller integration, email verification and credential recovery, provisioning operations, and post-call usage reconciliation.
@@ -116,7 +132,7 @@ All endpoints use the authenticated child account. Creating a campaign requires 
 
 ### Payment configuration and lifecycle
 
-Set the four `BILLING_*_PRICE_*_MINOR` values to approved retail unit prices in cents or paise. No retail prices are assumed by the backend. Configure Stripe secret and webhook keys plus success/cancel URLs for USD, and Razorpay API and webhook keys for INR. Use gateway test keys with the mock OmniDimension adapter and live keys with the live adapter. `OMNIDIMENSION_CHILD_COST_PER_MIN` configures the provider-side child rate independently; it preserves the previous default and should be confirmed before live deployment.
+Set the four `BILLING_*_PRICE_*_MINOR` values to approved retail unit prices in cents or paise. No retail prices are assumed by the backend. Configure Stripe secret and webhook keys plus success/cancel URLs for USD, and Razorpay API and webhook keys for INR. Use gateway test keys with the mock OmniDimension adapter and live keys with the live adapter. The mode is stored with each checkout and checked again at event ingestion and fulfillment. `OMNIDIMENSION_CHILD_COST_PER_MIN` configures the provider-side child rate independently; it preserves the previous default and should be confirmed before live deployment.
 
 1. Checkout reserves capacity and persists the quote in PostgreSQL before obtaining a hosted link. The browser uses the returned `checkoutUrl` and polls the checkout status.
 2. Configure Stripe event delivery for `checkout.session.completed`, `checkout.session.async_payment_succeeded`, and `checkout.session.expired`. Configure Razorpay delivery for `payment_link.paid`, `payment_link.expired`, and `payment_link.cancelled`.
@@ -192,6 +208,16 @@ Carrier verification requirements and document submission need additional implem
 - Record important design trade-offs and engineering concepts so the reasoning remains available to future contributors and for interview preparation.
 
 ## 6. Changelog
+
+### 2026-12-23 — Production configuration and standalone PostgreSQL verification
+
+**Author:** @mk-ctrl
+
+- Production now refuses to start without a PostgreSQL connection or with an implicit mock provider. Explicit mock mode remains available for demos with a persistent database.
+- Persisted the gateway test/live mode alongside each payment checkout. Verify the mode again when receiving payment events and when the billing worker claims a paid operation, preventing a test payment from allocating live OmniDimension resources after a configuration change. Existing checkout rows without a recorded mode need operational reconciliation before fulfillment.
+- Added an opt-in standalone PostgreSQL integration suite. It runs against an empty disposable database supplied with `TRINGFLOW_TEST_DATABASE_URL` and creates test organizations; keep it separate from any working database.
+- Ran the standalone integration against PostgreSQL 16 in a temporary local Docker container. Both tests passed, including concurrent signup provisioning, simultaneous capacity reservations for two organizations, duplicate signed-event recording, test/live mode rejection, and competing billing worker claims using actual PostgreSQL row locks. Removed the disposable container after testing.
+- TypeScript and the default full suite passed (22 tests across 13 files, with the external-database case skipped by default and verified separately as described above).
 
 ### 2026-12-23 — Agent knowledge library and voice catalog
 

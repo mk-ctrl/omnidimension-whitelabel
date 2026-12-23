@@ -47,7 +47,7 @@ export async function getBillingOperation(db: DbExecutor, orgId: string, operati
 
 export async function reserveBillingOperation(
   deps: { db: DbClient; config: AppConfig },
-  input: { orgId: string; idempotencyKey: string; kind: BillingKind; units: number; amount: number; initialState: 'awaiting_payment' | 'processing'; checkoutProvider?: PaymentProvider },
+  input: { orgId: string; idempotencyKey: string; kind: BillingKind; units: number; amount: number; initialState: 'awaiting_payment' | 'processing'; checkout?: { provider: PaymentProvider; liveMode: boolean } },
 ) {
   return deps.db.transaction(async (tx) => {
     if (input.kind === 'lines') await lockLinePool(tx);
@@ -86,7 +86,7 @@ export async function reserveBillingOperation(
       [id, input.orgId, input.idempotencyKey, input.kind, input.units, input.amount, org.currency, input.initialState, targetLines],
     )).rows[0];
     if (created) {
-      if (input.checkoutProvider) await tx.query('INSERT INTO payment_checkouts (operation_id, provider) VALUES ($1,$2)', [created.id, input.checkoutProvider]);
+      if (input.checkout) await tx.query('INSERT INTO payment_checkouts (operation_id, provider, live_mode) VALUES ($1,$2,$3)', [created.id, input.checkout.provider, input.checkout.liveMode]);
       return { operation: created, created: true };
     }
     const concurrent = (await tx.query<BillingOperation>(`SELECT ${operationColumns} FROM billing_operations WHERE org_id = $1 AND idempotency_key = $2`,

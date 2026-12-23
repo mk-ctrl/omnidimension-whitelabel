@@ -30,7 +30,7 @@ export async function buildApp(overrides?: {
   const app = Fastify({ logger: config.NODE_ENV !== 'test' });
   app.decorateRequest('auth', null);
   const worker = new ProvisioningWorker({ db, omni, logger: app.log });
-  const billingWorker = new BillingWorker({ db, omni, logger: app.log });
+  const billingWorker = new BillingWorker({ db, omni, config, logger: app.log });
 
   registerHealthRoutes(app);
   registerAuthRoutes(app, db);

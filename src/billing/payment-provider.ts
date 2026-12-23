@@ -5,6 +5,7 @@ import type { BillingOperation, PaymentProvider } from './operations.js';
 
 export interface PaymentEvent {
   provider: PaymentProvider;
+  liveMode: boolean;
   eventId: string;
   operationId: string;
   externalId: string;
@@ -21,9 +22,17 @@ const stripeCheckout = z.object({ id: z.string().startsWith('cs_'), url: httpsUr
 const razorpayCheckout = z.object({ id: z.string().startsWith('plink_'), short_url: httpsUrl, reference_id: z.string(),
   amount, currency: z.literal('INR'), status: z.literal('created') });
 
+export function omniLiveMode(config: AppConfig) {
+  return !config.OMNIDIMENSION_MOCK && !!config.OMNIDIMENSION_API_KEY;
+}
+
+export function gatewayLiveMode(config: AppConfig, provider: PaymentProvider) {
+  return provider === 'stripe' ? /^(sk|rk)_live_/.test(config.STRIPE_SECRET_KEY ?? '') : !!config.RAZORPAY_KEY_ID?.startsWith('rzp_live_');
+}
+
 export function paymentProviderConfigured(config: AppConfig, provider: PaymentProvider) {
-  const liveOmni = !config.OMNIDIMENSION_MOCK && !!config.OMNIDIMENSION_API_KEY;
-  const livePayment = provider === 'stripe' ? /^(sk|rk)_live_/.test(config.STRIPE_SECRET_KEY ?? '') : !!config.RAZORPAY_KEY_ID?.startsWith('rzp_live_');
+  const liveOmni = omniLiveMode(config);
+  const livePayment = gatewayLiveMode(config, provider);
   if (liveOmni !== livePayment) return false;
   return provider === 'stripe'
     ? !!(config.STRIPE_SECRET_KEY && config.STRIPE_WEBHOOK_SECRET && config.BILLING_SUCCESS_URL && config.BILLING_CANCEL_URL)
@@ -86,15 +95,15 @@ const razorpayLink = z.object({ entity: z.object({ id: z.string().startsWith('pl
 const razorpayPayment = z.object({ entity: z.object({ id: z.string().startsWith('pay_'), amount, currency: z.literal('INR'),
   status: z.literal('captured'), captured: z.literal(true) }) });
 
-export function parsePaymentEvent(provider: PaymentProvider, raw: Buffer, liveStripe = false): PaymentEvent | null {
+export function parsePaymentEvent(provider: PaymentProvider, raw: Buffer, liveMode = false): PaymentEvent | null {
   const body: unknown = JSON.parse(raw.toString('utf8'));
   if (provider === 'stripe') {
     const event = stripeEnvelope.parse(body);
-    if (event.livemode !== liveStripe) throw new Error('Unexpected Stripe payment mode');
+    if (event.livemode !== liveMode) throw new Error('Unexpected Stripe payment mode');
     if (!['checkout.session.completed', 'checkout.session.async_payment_succeeded', 'checkout.session.expired'].includes(event.type)) return null;
     const session = stripeSession.parse(event.data.object);
     if (!session.client_reference_id) return null;
-    const base = { provider, eventId: event.id, operationId: session.client_reference_id, externalId: session.id,
+    const base = { provider, liveMode, eventId: event.id, operationId: session.client_reference_id, externalId: session.id,
       amountMinor: session.amount_total, currency: 'USD' as const };
     if (event.type === 'checkout.session.expired' && session.status === 'expired' && session.payment_status === 'unpaid') {
       return { ...base, type: 'expired', paymentId: null };
@@ -110,7 +119,7 @@ export function parsePaymentEvent(provider: PaymentProvider, raw: Buffer, liveSt
   const { entity: link } = razorpayLink.parse(event.payload.payment_link);
   if (!link.reference_id) return null;
   // Hash the signed payload so replay protection does not rely on an unsigned header.
-  const base = { provider, eventId: createHash('sha256').update(raw).digest('hex'), operationId: link.reference_id,
+  const base = { provider, liveMode, eventId: createHash('sha256').update(raw).digest('hex'), operationId: link.reference_id,
     externalId: link.id, amountMinor: link.amount, currency: 'INR' as const };
   if (event.event === 'payment_link.paid' && link.status === 'paid' && link.amount_paid === link.amount) {
     const { entity: payment } = razorpayPayment.parse(event.payload.payment);

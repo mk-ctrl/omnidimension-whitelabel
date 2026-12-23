@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { authenticate } from '../auth/sessions.js';
 import { BillingConflict } from '../billing/operations.js';
-import { parsePaymentEvent, verifyPaymentSignature } from '../billing/payment-provider.js';
+import { gatewayLiveMode, parsePaymentEvent, verifyPaymentSignature } from '../billing/payment-provider.js';
 import { getPaymentCheckout, openCheckout, recordPaymentEvent } from '../billing/payments.js';
 import type { AppConfig } from '../config.js';
 import type { DbClient } from '../db/client.js';
@@ -46,7 +46,7 @@ export function registerPaymentRoutes(app: FastifyInstance, deps: { db: DbClient
         return reply.status(400).send({ error: 'Invalid payment signature' });
       }
       let event;
-      try { event = parsePaymentEvent(provider, request.body, /^(sk|rk)_live_/.test(deps.config.STRIPE_SECRET_KEY ?? '')); }
+      try { event = parsePaymentEvent(provider, request.body, gatewayLiveMode(deps.config, provider)); }
       catch { return reply.status(400).send({ error: 'Invalid payment event' }); }
       if (!event) return { received: true };
       try {

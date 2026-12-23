@@ -1,10 +1,11 @@
 import type { AppConfig } from '../config.js';
 import type { DbClient } from '../db/client.js';
 import { BillingConflict, billingOperationView, getBillingOperation, operationColumns, reserveBillingOperation, type BillingKind, type BillingOperation, type PaymentProvider } from './operations.js';
-import { CheckoutRequestError, createHostedCheckout, paymentProviderConfigured, type PaymentEvent } from './payment-provider.js';
+import { CheckoutRequestError, createHostedCheckout, gatewayLiveMode, paymentProviderConfigured, type PaymentEvent } from './payment-provider.js';
 
 interface Checkout {
   provider: PaymentProvider;
+  live_mode: boolean | null;
   create_state: 'pending' | 'creating' | 'ready' | 'unknown' | 'failed';
   external_id: string | null;
   checkout_url: string | null;
@@ -55,12 +56,13 @@ export async function openCheckout(deps: { db: DbClient; config: AppConfig }, in
     // Both providers impose minimum charge sizes. Prices must be configured to meet them.
     if (total < (org.currency === 'USD' ? 50 : 100)) throw new BillingConflict('Purchase amount is below the payment minimum', 400);
     const reserved = await reserveBillingOperation(deps, { orgId: input.orgId, idempotencyKey: key, kind: input.kind,
-      units: input.quantity, amount: total / 100, initialState: 'awaiting_payment', checkoutProvider: provider });
+      units: input.quantity, amount: total / 100, initialState: 'awaiting_payment', checkout: { provider, liveMode: gatewayLiveMode(config, provider) } });
     operation = reserved.operation;
   }
 
   const checkout = await getCheckout(db, operation.id);
   if (!checkout) throw new BillingConflict('Checkout record is unavailable', 409);
+  if (checkout.live_mode !== gatewayLiveMode(config, checkout.provider)) throw new BillingConflict('Checkout payment mode requires reconciliation', 409);
   if (operation.state !== 'awaiting_payment' || checkout.create_state !== 'pending') return checkoutView(operation, checkout);
   if (!paymentProviderConfigured(config, checkout.provider)) throw new BillingConflict('Payment checkout is not configured', 503);
 
@@ -90,7 +92,7 @@ export async function recordPaymentEvent(db: DbClient, event: PaymentEvent) {
     if (!operation) return 'ignored';
     const checkout = (await tx.query<Checkout>('SELECT * FROM payment_checkouts WHERE operation_id = $1 FOR UPDATE', [operation.id])).rows[0];
     if (!checkout) return 'ignored';
-    if (checkout.provider !== event.provider || operation.currency !== event.currency ||
+    if (checkout.provider !== event.provider || checkout.live_mode !== event.liveMode || operation.currency !== event.currency ||
         Math.round(Number(operation.amount) * 100) !== event.amountMinor || (checkout.external_id && checkout.external_id !== event.externalId)) {
       throw new BillingConflict('Payment event does not match recorded checkout', 409);
     }

@@ -120,6 +120,7 @@ CREATE INDEX IF NOT EXISTS billing_operations_reserved_lines_idx ON billing_oper
 CREATE TABLE IF NOT EXISTS payment_checkouts (
   operation_id TEXT PRIMARY KEY REFERENCES billing_operations(id) ON DELETE CASCADE,
   provider TEXT NOT NULL CHECK (provider IN ('stripe', 'razorpay')),
+  live_mode BOOLEAN NOT NULL,
   create_state TEXT NOT NULL DEFAULT 'pending' CHECK (create_state IN ('pending', 'creating', 'ready', 'unknown', 'failed')),
   external_id TEXT,
   checkout_url TEXT,
@@ -131,6 +132,8 @@ CREATE TABLE IF NOT EXISTS payment_checkouts (
   UNIQUE (provider, external_id),
   UNIQUE (provider, provider_payment_id)
 );
+-- Pre-existing checkouts have an unknown mode and require reconciliation before fulfillment.
+ALTER TABLE payment_checkouts ADD COLUMN IF NOT EXISTS live_mode BOOLEAN;
 
 CREATE TABLE IF NOT EXISTS payment_events (
   provider TEXT NOT NULL CHECK (provider IN ('stripe', 'razorpay')),

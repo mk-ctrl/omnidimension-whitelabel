@@ -2,13 +2,15 @@ import type { FastifyBaseLogger } from 'fastify';
 import type { DbClient } from '../db/client.js';
 import type { OmniDimensionClient } from '../omnidimension/types.js';
 import { fulfillBillingOperation, operationColumns, type BillingOperation } from './operations.js';
+import type { AppConfig } from '../config.js';
+import { omniLiveMode } from './payment-provider.js';
 
 export class BillingWorker {
   private timer?: ReturnType<typeof setTimeout>;
   private running?: Promise<void>;
   private stopped = true;
 
-  constructor(private readonly deps: { db: DbClient; omni: OmniDimensionClient; logger: FastifyBaseLogger }) {}
+  constructor(private readonly deps: { db: DbClient; omni: OmniDimensionClient; config: AppConfig; logger: FastifyBaseLogger }) {}
 
   async runOnce() {
     const { db } = this.deps;
@@ -30,8 +32,9 @@ export class BillingWorker {
       WHERE b.state = 'processing' AND b.updated_at < NOW() - INTERVAL '90 seconds'
         AND EXISTS (SELECT 1 FROM payment_checkouts p WHERE p.operation_id = b.id AND p.paid_at IS NOT NULL)`);
     const { rows } = await db.query<BillingOperation>(`UPDATE billing_operations SET state = 'processing', updated_at = NOW()
-      WHERE id = (SELECT id FROM billing_operations WHERE state = 'paid' ORDER BY updated_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
-      RETURNING ${operationColumns}`);
+      WHERE id = (SELECT b.id FROM billing_operations b JOIN payment_checkouts p ON p.operation_id = b.id
+        WHERE b.state = 'paid' AND p.live_mode = $1 AND p.paid_at IS NOT NULL ORDER BY b.updated_at, b.id LIMIT 1 FOR UPDATE OF b SKIP LOCKED)
+      RETURNING ${operationColumns}`, [omniLiveMode(this.deps.config)]);
     const operation = rows[0];
     if (!operation) return false;
     await fulfillBillingOperation(this.deps, operation, true);
