@@ -174,6 +174,32 @@ export interface CampaignProgress {
   noAnswer: number;
 }
 
+export interface CampaignContactResult {
+  id: string;
+  phoneNumber: string;
+  fromNumber: string | null;
+  status: string;
+  interactionStatus: string | null;
+  dispatchedAt: string | null;
+  retryAttempt: number;
+  callId: string | null;
+  durationSeconds: number | null;
+}
+
+export type UsagePeriod = { month?: string; dateFrom?: string; dateTo?: string };
+
+export interface OrganizationUsage {
+  dateFrom: string;
+  dateTo: string;
+  timezone: string;
+  currency: 'USD';
+  balanceUsd: number | null;
+  calls: number;
+  voiceMinutes: number | null;
+  telephonyMinutes: number | null;
+  totalSpendUsd: number | null;
+}
+
 export interface OmniDimensionClient {
   findChildUserByEmail(email: string): Promise<CreateChildUserResult | null>;
   createChildUser(input: CreateChildUserInput): Promise<CreateChildUserResult>;
@@ -201,4 +227,6 @@ export interface OmniDimensionClient {
   getCampaign(account: AgentAccount, id: string): Promise<Campaign | null>;
   changeCampaign(account: AgentAccount, id: string, action: CampaignAction): Promise<string>;
   getCampaignProgress(account: AgentAccount, id: string): Promise<CampaignProgress>;
+  listCampaignContacts(account: AgentAccount, id: string, pageSize: number, cursor?: string): Promise<{ contacts: CampaignContactResult[]; nextCursor: string | null }>;
+  getOrganizationUsage(account: AgentAccount, period: UsagePeriod): Promise<OrganizationUsage>;
 }

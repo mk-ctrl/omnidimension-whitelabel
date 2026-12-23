@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { agentDetailSchema, agentListSchema, agentMutationSchema, agentRequest, callHistorySchema, callLogListSchema, dispatchSchema, mapAgentDetail, mapCallDetail, mapCallResult, mapCallSummary, numericId } from './agent-contracts.js';
 import { mapOwnedNumber, mapVerification, numberAttachmentSchema, numberPurchaseSchema, numberSearchSchema, ownedNumbersSchema, verificationStatusSchema } from './number-contracts.js';
-import { campaignActionSchema, campaignCreateSchema, campaignDetailSchema, campaignListSchema, campaignProgressSchema, mapCampaign } from './campaign-contracts.js';
+import { campaignActionSchema, campaignContactsSchema, campaignCreateSchema, campaignDetailSchema, campaignListSchema, campaignProgressSchema, mapCampaign } from './campaign-contracts.js';
+import { mapUsage, usageSchema } from './usage-contracts.js';
 import type {
   AgentAccount,
   AgentDetail,
@@ -12,6 +13,9 @@ import type {
   Campaign,
   CampaignAction,
   CampaignInput,
+  CampaignContactResult,
+  OrganizationUsage,
+  UsagePeriod,
   CreateChildUserInput,
   CreateChildUserResult,
   OmniDimensionClient,
@@ -303,6 +307,27 @@ export class HttpOmniDimensionClient implements OmniDimensionClient {
     return { status: result.campaign_status, totalContacts: summary.total_contacts, queued: summary.queued,
       inProgress: summary.in_progress, completed: summary.completed, failed: summary.failed, busy: summary.busy, noAnswer: summary.no_answer };
   }
+
+  async listCampaignContacts(account: AgentAccount, id: string, pageSize: number, cursor?: string) {
+    const query = new URLSearchParams({ user_id: String(numericId(account.userId)), pagesize: String(pageSize) });
+    if (cursor) query.set('cursor', cursor);
+    const result = campaignContactsSchema.parse(await this.request(`/calls/bulk_call/${numericId(id)}/lines?${query}`, 'GET'));
+    if (result.bulk_call_id !== id) throw new Error('Unexpected campaign identifier');
+    if (result.has_more !== (result.next_cursor !== null)) throw new Error('Inconsistent campaign cursor');
+    return { contacts: result.records.map((contact) => ({ id: contact.id, phoneNumber: contact.to_number,
+      fromNumber: contact.from_number || null, status: contact.call_status, interactionStatus: contact.interaction_status || null,
+      dispatchedAt: contact.dispatched_at || null, retryAttempt: contact.retry_attempt, callId: contact.call?.recording_id ?? null,
+      durationSeconds: contact.call?.duration_seconds ?? null })), nextCursor: result.next_cursor };
+  }
+
+  async getOrganizationUsage(account: AgentAccount, period: UsagePeriod) {
+    const query = new URLSearchParams();
+    if (period.month) query.set('month', period.month);
+    if (period.dateFrom && period.dateTo) { query.set('date_from', period.dateFrom); query.set('date_to', period.dateTo); }
+    const result = usageSchema.parse(await this.request(`/reseller/usage/clients/${numericId(account.organizationId)}?${query}`, 'GET'));
+    if (result.organization_id !== account.organizationId) throw new Error('Unexpected usage organization');
+    return mapUsage(result);
+  }
 }
 
 export class MockOmniDimensionClient implements OmniDimensionClient {
@@ -312,7 +337,7 @@ export class MockOmniDimensionClient implements OmniDimensionClient {
   private readonly calls = new Map<string, { account: AgentAccount; agentId: string; result: TestCallResult; detail: CallDetail }>();
   private readonly numbers = new Map<string, { account: AgentAccount; number: OwnedNumber }>();
   private readonly numberOrders = new Map<string, NumberPurchaseResult>();
-  private readonly campaigns = new Map<string, { account: AgentAccount; campaign: Campaign }>();
+  private readonly campaigns = new Map<string, { account: AgentAccount; campaign: Campaign; contacts: CampaignContactResult[] }>();
   private nextCampaignId = 1;
   private nextAgentId = 1;
   private nextNumberId = 1;
@@ -486,7 +511,9 @@ export class MockOmniDimensionClient implements OmniDimensionClient {
     if (number.agentId && number.agentId !== input.agentId) throw new ProviderRequestError(409, 'Number is assigned to another agent');
     const id = String(this.nextCampaignId++);
     this.campaigns.set(id, { account, campaign: { id, name: input.name, agentId: input.agentId, status: 'draft',
-      concurrency: input.concurrency, totalCalls: input.contacts.length, completedCalls: 0 } });
+      concurrency: input.concurrency, totalCalls: input.contacts.length, completedCalls: 0 },
+      contacts: input.contacts.map((contact, index) => ({ id: String(index + 1), phoneNumber: contact.phoneNumber, fromNumber: null,
+        status: 'Pending', interactionStatus: null, dispatchedAt: null, retryAttempt: 0, callId: null, durationSeconds: null })) });
     return { id, status: 'draft' };
   }
 
@@ -520,5 +547,26 @@ export class MockOmniDimensionClient implements OmniDimensionClient {
     if (!campaign) throw new ProviderRequestError(404, 'Campaign not found');
     return { status: campaign.status, totalContacts: campaign.totalCalls, queued: campaign.totalCalls,
       inProgress: 0, completed: 0, failed: 0, busy: 0, noAnswer: 0 };
+  }
+
+  async listCampaignContacts(account: AgentAccount, id: string, pageSize: number, cursor?: string) {
+    if (!this.ownedCampaign(account, id)) throw new ProviderRequestError(404, 'Campaign not found');
+    const contacts = this.campaigns.get(id)!.contacts;
+    const offset = cursor ? Number(cursor) : 0;
+    if (!Number.isSafeInteger(offset) || offset < 0 || offset > contacts.length) throw new ProviderRequestError(400, 'Invalid cursor');
+    return { contacts: contacts.slice(offset, offset + pageSize), nextCursor: offset + pageSize < contacts.length ? String(offset + pageSize) : null };
+  }
+
+  async getOrganizationUsage(account: AgentAccount, period: UsagePeriod): Promise<OrganizationUsage> {
+    const month = period.month ?? new Date().toISOString().slice(0, 7);
+    const dateFrom = period.dateFrom ?? `${month}-01`;
+    const [year, monthNumber] = month.split('-').map(Number);
+    const dateTo = period.dateTo ?? new Date(Date.UTC(year, monthNumber, 0)).toISOString().slice(0, 10);
+    const calls = [...this.calls.values()].filter((call) => call.account.userId === account.userId &&
+      call.account.organizationId === account.organizationId && call.detail.startedAt &&
+      call.detail.startedAt.slice(0, 10) >= dateFrom && call.detail.startedAt.slice(0, 10) <= dateTo);
+    return { dateFrom, dateTo, timezone: 'UTC', currency: 'USD', balanceUsd: null, calls: calls.length,
+      voiceMinutes: calls.reduce((total, call) => total + (call.detail.durationSeconds ?? 0), 0) / 60,
+      telephonyMinutes: null, totalSpendUsd: null };
   }
 }

@@ -49,6 +49,7 @@ export function registerCampaignRoutes(app: FastifyInstance, deps: { db: DbClien
         : reply.status(creation.state === 'pending' ? 202 : 200).send(creationView(creation));
       const existing = await findCreation();
       if (existing) return replay(existing);
+      if (settings.concurrency > account.linesPurchased) return reply.status(402).send({ error: 'Campaign concurrency exceeds purchased lines' });
       if (!await deps.omni.getAgent(account, settings.agentId)) return reply.status(404).send({ error: 'Agent not found' });
       let numberFound = false;
       for (let page = 1; !numberFound; page++) {
@@ -116,6 +117,15 @@ export function registerCampaignRoutes(app: FastifyInstance, deps: { db: DbClien
       if (!id.success) return reply.status(400).send({ error: 'Invalid campaign ID' });
       if (!await deps.omni.getCampaign(request.agentAccount!, id.data)) return reply.status(404).send({ error: 'Campaign not found' });
       return deps.omni.getCampaignProgress(request.agentAccount!, id.data);
+    });
+
+    routes.get<{ Params: { campaignId: string } }>('/campaigns/:campaignId/contacts', async (request, reply) => {
+      const id = providerIdSchema.safeParse(request.params.campaignId);
+      const query = z.object({ pageSize: z.coerce.number().int().min(1).max(150).default(30), cursor: z.string().min(1).max(2000).optional() }).safeParse(request.query);
+      if (!id.success || !query.success) return reply.status(400).send({ error: 'Invalid campaign ID or pagination' });
+      const account = request.agentAccount!;
+      if (!await deps.omni.getCampaign(account, id.data)) return reply.status(404).send({ error: 'Campaign not found' });
+      return deps.omni.listCampaignContacts(account, id.data, query.data.pageSize, query.data.cursor);
     });
   });
 }

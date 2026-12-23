@@ -75,7 +75,8 @@ R2/
 - **Billing reliability:** Minute/line purchases reserve a durable billing operation; line purchases serialize capacity reservations through a singleton PostgreSQL row. A confirmed provider result updates the ledger and organization atomically. Direct purchases are limited to simulated development/test environments.
 - **Verified payments:** USD checkout uses Stripe Checkout and INR uses Razorpay Standard Payment Links. Server-configured integer minor-unit prices determine the quote. Signed webhooks atomically record payment and queue fulfillment, which a separate PostgreSQL-backed worker processes. Gateway configuration and approved prices must be supplied before enabling checkout.
 - **Campaigns:** Active organizations can create draft outbound campaigns with contact variables, list and inspect campaigns, explicitly start, pause or resume them, and fetch live progress. Draft creation reserves a PostgreSQL idempotency key before contacting the provider.
-- **Next:** Payment reconciliation/refunds and sandbox verification, campaign scheduling and per-contact results, carrier verification submission UI/API, frontend, live reseller integration, email verification and credential recovery, provisioning operations, and post-call usage reconciliation.
+- **Usage and contact results:** Customers can read their provider-reported USD balance, usage minutes, call count and total spend for a selected period, as well as cursor-paginated campaign contact outcomes linked to scoped call history.
+- **Next:** Payment reconciliation/refunds and sandbox verification, campaign scheduling, carrier verification submission UI/API, frontend, live reseller integration, email verification and credential recovery, provisioning operations, and post-call usage reconciliation.
 
 ### Campaign API
 
@@ -89,6 +90,7 @@ All endpoints use the authenticated child account. Creating a campaign requires 
 | GET | `/campaigns/:campaignId` | Read a campaign's details. |
 | POST | `/campaigns/:campaignId/actions` | Explicitly start, pause or resume using an `action` field. |
 | GET | `/campaigns/:campaignId/progress` | Read aggregate campaign progress. |
+| GET | `/campaigns/:campaignId/contacts` | Read per-contact results, up to 150 per page. Supply `cursor` from the previous response to continue. |
 
 ### Authentication and team API
 
@@ -106,6 +108,7 @@ All endpoints use the authenticated child account. Creating a campaign requires 
 | POST | `/billing/minutes`, `/billing/lines` | Same-organization bearer access token; require an active organization. |
 | GET | `/billing/operations/:operationId` | Inspect a tenant's recorded billing operation. |
 | GET | `/billing/summary`, `/billing/transactions` | Read local recorded minutes, allocated lines and transaction history. |
+| GET | `/billing/usage?month=2026-12` | Read provider-reported USD wallet balance, calls, voice/telephony minutes and spend. Also accepts `dateFrom` and `dateTo` (up to 366 days), or defaults to the provider's current month. |
 | POST | `/billing/checkout` | Create or replay hosted checkout with `{ "kind": "minutes" or "lines", "quantity": positive integer }` and `Idempotency-Key`. |
 | GET | `/billing/checkouts/:operationId` | Read checkout, payment and fulfillment status for the authenticated tenant. |
 | POST | `/webhooks/payments/stripe`, `/webhooks/payments/razorpay` | Provider-signed webhooks; no customer token. Invalid signatures are rejected. |
@@ -179,6 +182,15 @@ Carrier verification requirements and document submission need additional implem
 - Record important design trade-offs and engineering concepts so the reasoning remains available to future contributors and for interview preparation.
 
 ## 6. Changelog
+
+### 2026-12-23 — Customer usage and campaign contact results
+
+**Author:** @mk-ctrl
+
+- Added `/billing/usage` using the provider's single-client usage endpoint. The server resolves the organization ID from authenticated membership, validates a month or bounded custom date range, and returns only customer-facing usage and balance figures. Parent margin and other reseller data are omitted; the local transaction ledger remains the purchase record. Mock mode counts simulated calls and leaves unavailable provider financial figures null.
+- Added cursor pagination for campaign contacts, including individual outcomes, retry attempt, call log ID and duration. The client can request a transcript through the existing scoped call-details endpoint. Provider recording URLs containing temporary tokens are omitted.
+- Enforced the provider's campaign concurrency ceiling at draft creation, as well as start/resume. Verified the scoped API, two-page traversal, HTTP payload mapping, date range validation, and rejection of another organization's records and provider margin data. TypeScript and the targeted four tests passed.
+- Provider references: [single-client usage](https://docs.omnidim.io/docs/api-reference/reseller-usage/getResellerClientUsage), [campaign contact results](https://origin-docs.omnidim.io/docs/api-reference/bulk-calls/listBulkCallLines), [campaign concurrency](https://origin-docs.omnidim.io/docs/bulk-calls/api).
 
 ### 2026-12-23 — Hosted checkout and signed payment fulfillment
 

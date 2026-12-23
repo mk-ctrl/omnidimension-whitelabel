@@ -18,6 +18,14 @@ export const campaignProgressSchema = z.object({
   }),
 });
 
+const optionalText = z.union([z.string(), z.null(), z.literal(false)]).optional();
+export const campaignContactsSchema = z.object({ status: z.literal('success'), bulk_call_id: id,
+  records: z.array(z.object({ id, to_number: z.string(), from_number: optionalText, call_status: z.string(),
+    interaction_status: optionalText, dispatched_at: optionalText, retry_attempt: count,
+    call: z.object({ recording_id: id, duration_seconds: count }).nullable(),
+  })), next_cursor: z.string().nullable(), has_more: z.boolean(),
+});
+
 export function mapCampaign(value: z.infer<typeof campaign>): Campaign {
   return { id: value.id, name: value.name, agentId: value.bot_id, status: value.status,
     concurrency: value.concurrent_call_limit, totalCalls: value.total_calls, completedCalls: value.completed_calls };

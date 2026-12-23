@@ -14,6 +14,7 @@ import { registerCallRoutes } from './routes/calls.js';
 import { registerCampaignRoutes } from './routes/campaigns.js';
 import { registerPaymentRoutes } from './routes/payments.js';
 import { BillingWorker } from './billing/worker.js';
+import { registerUsageRoutes } from './routes/usage.js';
 
 export async function buildApp(overrides?: {
   config?: AppConfig;
@@ -38,6 +39,7 @@ export async function buildApp(overrides?: {
   registerNumberRoutes(app, { db, omni });
   registerCallRoutes(app, { db, omni });
   registerCampaignRoutes(app, { db, omni });
+  registerUsageRoutes(app, { db, omni });
 
   app.addHook('onReady', async () => {
     if (config.NODE_ENV !== 'test') { worker.start(); billingWorker.start(); }

@@ -27,10 +27,13 @@ describe('Campaign lifecycle', () => {
       } });
       expect(agent.statusCode).toBe(201);
       const payload = { name: 'Campaign', agentId: agent.json().id, numberId, concurrency: 2,
-        contacts: [{ phoneNumber: '+15550100200', variables: { customer: 'Test', order: 123 } }] };
+        contacts: [{ phoneNumber: '+15550100200', variables: { customer: 'Test', order: 123 } },
+          { phoneNumber: '+15550100201', variables: { customer: 'Second' } }] };
       const create = (key: string, body = payload) => app.inject({ method: 'POST', url: '/campaigns', headers: headers(first.accessToken, key), payload: body });
       const real = omni.createCampaign.bind(omni);
       const spy = vi.spyOn(omni, 'createCampaign');
+      expect((await create('capacity')).statusCode).toBe(402);
+      await db.query('UPDATE organizations SET lines_purchased = 2, minutes_balance = 0 WHERE id = $1', [first.orgId]);
       const [a, b] = await Promise.all([create('campaign'), create('campaign')]);
       expect([a.statusCode, b.statusCode]).toContain(201);
       expect(spy).toHaveBeenCalledTimes(1);
@@ -46,7 +49,12 @@ describe('Campaign lifecycle', () => {
       expect((await action('start')).json()).toMatchObject({ status: 'in_progress' });
       expect((await action('pause')).json()).toMatchObject({ status: 'paused' });
       expect((await action('resume')).json()).toMatchObject({ status: 'in_progress' });
-      expect((await app.inject({ method: 'GET', url: `/campaigns/${id}/progress`, headers: own })).json()).toMatchObject({ totalContacts: 1, queued: 1 });
+      expect((await app.inject({ method: 'GET', url: `/campaigns/${id}/progress`, headers: own })).json()).toMatchObject({ totalContacts: 2, queued: 2 });
+      const contacts = (await app.inject({ method: 'GET', url: `/campaigns/${id}/contacts?pageSize=1`, headers: own })).json();
+      expect(contacts.contacts).toMatchObject([{ phoneNumber: '+15550100200', status: 'Pending' }]);
+      expect((await app.inject({ method: 'GET', url: `/campaigns/${id}/contacts?pageSize=1&cursor=${contacts.nextCursor}`, headers: own })).json())
+        .toMatchObject({ contacts: [{ phoneNumber: '+15550100201' }], nextCursor: null });
+      expect((await app.inject({ method: 'GET', url: `/campaigns/${id}/contacts`, headers: other })).statusCode).toBe(404);
       spy.mockImplementationOnce(async (...args) => { await real(...args); throw new Error('Lost response'); });
       expect((await create('uncertain')).statusCode).toBe(502);
       expect((await create('uncertain')).json()).toMatchObject({ status: 'unknown' });
@@ -68,6 +76,15 @@ describe('Campaign lifecycle', () => {
         summary: { total_contacts: 5, queued: 1, in_progress: 1, completed: 2, failed: 1, busy: 0, no_answer: 0 } })));
       expect(await client.getCampaignProgress(account, '8')).toMatchObject({ totalContacts: 5, inProgress: 1 });
       expect(fetch.mock.calls[1][0]).toBe('https://example.test/api/v1/bulk-call/8/live-status?user_id=11');
+      fetch.mockResolvedValueOnce(new Response(JSON.stringify({ status: 'success', bulk_call_id: 8, records: [
+        { id: 6, to_number: '+15550100200', from_number: null, call_status: 'completed', retry_attempt: 1,
+          call: { recording_id: 9, duration_seconds: 15, recording_url: 'https://example.test/private?token=secret' } },
+      ], has_more: true, next_cursor: 'next+page' })));
+      expect(await client.listCampaignContacts(account, '8', 1, 'prev+page')).toEqual({ contacts: [
+        { id: '6', phoneNumber: '+15550100200', fromNumber: null, status: 'completed', interactionStatus: null,
+          dispatchedAt: null, retryAttempt: 1, callId: '9', durationSeconds: 15 },
+      ], nextCursor: 'next+page' });
+      expect(fetch.mock.calls[2][0]).toBe('https://example.test/api/v1/calls/bulk_call/8/lines?user_id=11&pagesize=1&cursor=prev%2Bpage');
     } finally { fetch.mockRestore(); }
   });
 });
