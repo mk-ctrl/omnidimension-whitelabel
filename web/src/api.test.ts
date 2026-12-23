@@ -13,7 +13,9 @@ describe("browser API", () => {
     setTokens(old);
     const fetcher = vi.fn(async (path: string, options: RequestInit) => {
       if (path === "/api/auth/refresh") {
-        expect(JSON.parse(String(options.body))).toEqual({ refreshToken: "refresh" });
+        expect(JSON.parse(String(options.body))).toEqual({
+          refreshToken: "refresh",
+        });
         return Response.json(next);
       }
       const headers = new Headers(options.headers);
@@ -26,14 +28,44 @@ describe("browser API", () => {
     });
     vi.stubGlobal("fetch", fetcher);
     const options = json("POST", { name: "Agent" }, "same-key");
-    await expect(Promise.all([api("/agents", options), api("/agents", options)])).resolves.toEqual([{ok:true},{ok:true}]);
-    expect(fetcher.mock.calls.filter(([path]) => path === "/api/auth/refresh")).toHaveLength(1);
+    await expect(
+      Promise.all([api("/agents", options), api("/agents", options)]),
+    ).resolves.toEqual([{ ok: true }, { ok: true }]);
+    expect(
+      fetcher.mock.calls.filter(([path]) => path === "/api/auth/refresh"),
+    ).toHaveLength(1);
   });
 
   it("does not refresh public login failures", async () => {
-    const fetcher = vi.fn(async () => Response.json({error:"Invalid email or password"},{status:401}));
-    vi.stubGlobal("fetch",fetcher);
-    await expect(api("/auth/login",json("POST",{email:"example@example.test",password:"wrong"}),false)).rejects.toThrow("Invalid email or password");
+    const fetcher = vi.fn(async () =>
+      Response.json({ error: "Invalid email or password" }, { status: 401 }),
+    );
+    vi.stubGlobal("fetch", fetcher);
+    await expect(
+      api(
+        "/auth/login",
+        json("POST", { email: "example@example.test", password: "wrong" }),
+        false,
+      ),
+    ).rejects.toThrow("Invalid email or password");
     expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it("reuses the operation key after an uncertain response and clears it after success", async () => {
+    setTokens({ accessToken: "access", refreshToken: "refresh" });
+    const keys: string[] = [];
+    const fetcher = vi.fn(async (_path: string, options: RequestInit) => {
+      keys.push(new Headers(options.headers).get("Idempotency-Key")!);
+      if (keys.length === 1) throw new TypeError("Network unavailable");
+      return Response.json({ status: "completed" });
+    });
+    vi.stubGlobal("fetch", fetcher);
+    const payload = { name: "Agent" };
+    await expect(
+      api("/agents", json("POST", payload, "original")),
+    ).rejects.toThrow("Network unavailable");
+    await api("/agents", json("POST", payload, "retry"));
+    await api("/agents", json("POST", payload, "intentional-new"));
+    expect(keys).toEqual(["original", "original", "intentional-new"]);
   });
 });

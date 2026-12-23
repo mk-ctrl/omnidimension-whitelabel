@@ -17,6 +17,8 @@ import {
 import type {
   AgentSummary,
   AgentDetail,
+  CatalogVoice,
+  TestCallResult,
   OwnedNumber,
   AvailableNumber,
   VerificationStatus,
@@ -142,6 +144,15 @@ export function Agents() {
     detail = useData<AgentDetail>("/agents/" + id(selected), Boolean(selected));
   const action = useAction();
   const [showForm, setShowForm] = useState(false);
+  const voices = useData<{ voices: CatalogVoice[] }>(
+    "/catalog/voices?pageSize=100",
+  );
+  const [testCall, setTestCall] = useState("");
+  const call = useData<{ status: string; result: TestCallResult | null }>(
+    "/test-calls/" + id(testCall),
+    Boolean(testCall),
+    3000,
+  );
   return (
     <Page
       title="Voice agents"
@@ -186,6 +197,25 @@ export function Agents() {
               busy={action.busy}
               submit={(form) =>
                 void action.run(async () => {
+                  const existingVoice = detail.data?.voice;
+                  const voiceChoice = value(form, "voice");
+                  const chosenVoice = voices.data?.voices.find(
+                    (voice) =>
+                      JSON.stringify([voice.provider, voice.name]) ===
+                      voiceChoice,
+                  );
+                  const voice = chosenVoice
+                    ? {
+                        provider: chosenVoice.provider,
+                        voiceId: chosenVoice.name,
+                        speechSpeed: Number(value(form, "speechSpeed")),
+                      }
+                    : existingVoice
+                      ? {
+                          ...existingVoice,
+                          speechSpeed: Number(value(form, "speechSpeed")),
+                        }
+                      : undefined;
                   const settings = {
                     name: value(form, "name"),
                     welcomeMessage: value(form, "greeting"),
@@ -194,6 +224,7 @@ export function Agents() {
                       .map((s) => s.trim())
                       .filter(Boolean),
                     callType: value(form, "direction"),
+                    voice,
                     instructions:
                       selected && detail.data
                         ? detail.data.instructions.map((section, index) => ({
@@ -283,6 +314,35 @@ export function Agents() {
                   <option value="incoming">Inbound</option>
                 </select>
               </Field>
+              <QueryState query={voices} />
+              <Field label="Voice">
+                <select name="voice" defaultValue="">
+                  <option value="">
+                    {detail.data?.voice
+                      ? `Keep ${detail.data.voice.voiceId}`
+                      : "Provider default"}
+                  </option>
+                  {voices.data?.voices.map((voice) => (
+                    <option
+                      key={voice.provider + voice.name}
+                      value={JSON.stringify([voice.provider, voice.name])}
+                    >
+                      {voice.displayName} ({voice.provider})
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Speech speed">
+                <input
+                  name="speechSpeed"
+                  type="number"
+                  min="0.5"
+                  max="2"
+                  step="0.1"
+                  defaultValue={detail.data?.voice?.speechSpeed ?? 1}
+                  required
+                />
+              </Field>
               <button
                 type="button"
                 className="btn"
@@ -315,6 +375,54 @@ export function Agents() {
             </Form>
           )}
         </>
+      )}
+      {selected && detail.data && (
+        <Form
+          title={`Test ${detail.data.name}`}
+          busy={action.busy}
+          label="Dispatch test call"
+          submit={(form) => {
+            if (!confirm("Dispatch a test call to this phone number?")) return;
+            void action.run(async () => {
+              const result = await api<{ id: string; status: string }>(
+                "/agents/" + id(selected) + "/test-calls",
+                json("POST", { phoneNumber: value(form, "phone") }, key()),
+              );
+              setTestCall(result.id);
+            }, "Test call recorded. Check the dispatch status below.");
+          }}
+        >
+          <Field label="Destination number">
+            <input
+              name="phone"
+              type="tel"
+              required
+              pattern="\+[1-9][0-9]{6,14}"
+              placeholder="+15551234567"
+            />
+          </Field>
+        </Form>
+      )}
+      {testCall && (
+        <div className="panel space-y-3">
+          <h2 className="font-semibold">Test call status</h2>
+          <QueryState query={call} />
+          {call.data && (
+            <>
+              <Status value={call.data.status} />
+              {call.data.result && (
+                <>
+                  <p>Outcome: {call.data.result.status}</p>
+                  {call.data.result.transcript.map((line, index) => (
+                    <p key={index}>
+                      <strong>{line.speaker}</strong> · {line.text}
+                    </p>
+                  ))}
+                </>
+              )}
+            </>
+          )}
+        </div>
       )}
     </Page>
   );
@@ -506,14 +614,38 @@ export function Numbers() {
                     ...current.optional,
                     ...Object.keys(current.requiredIf ?? {}),
                   ]),
-                ].map((field) => (
-                  <Field key={field} label={field.replaceAll("_", " ")}>
-                    <input
-                      name={field}
-                      required={current.required.includes(field)}
-                    />
-                  </Field>
-                ))
+                ]
+                  .filter((field) => field !== "return_url")
+                  .map((field) => {
+                    const choices = current.choices?.[field];
+                    const pattern = current.patterns?.[field];
+                    const required = current.required.includes(field);
+                    return (
+                      <Field key={field} label={field.replaceAll("_", " ")}>
+                        {Array.isArray(choices) &&
+                        choices.every(
+                          (choice) => typeof choice === "string",
+                        ) ? (
+                          <select name={field} required={required}>
+                            <option value="">Select an option</option>
+                            {choices.map((choice) => (
+                              <option key={choice} value={choice}>
+                                {choice}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <input
+                            name={field}
+                            required={required}
+                            pattern={
+                              typeof pattern === "string" ? pattern : undefined
+                            }
+                          />
+                        )}
+                      </Field>
+                    );
+                  })
               )}
             </Form>
           )}
@@ -906,6 +1038,9 @@ export function Billing() {
     checkoutStatus: string;
     paymentStatus: string;
     status: string;
+    checkoutUrl: string | null;
+    amount: number;
+    currency: string;
   }>(
     "/billing/checkouts/" + id(checkout?.operationId || ""),
     Boolean(checkout?.operationId),
@@ -971,10 +1106,22 @@ export function Billing() {
             Checkout: {status.data?.checkoutStatus || checkout.checkoutStatus}
           </p>
           <p>Payment: {status.data?.paymentStatus || "Pending"}</p>
-          {checkout.checkoutUrl && (
+          {status.data && (
+            <>
+              <p>
+                Amount: {status.data.currency} {format(status.data.amount)}
+              </p>
+              <p>Fulfillment: {status.data.status}</p>
+            </>
+          )}
+          {(status.data ? status.data.checkoutUrl : checkout.checkoutUrl) && (
             <a
               className="btn primary"
-              href={checkout.checkoutUrl}
+              href={
+                (status.data
+                  ? status.data.checkoutUrl
+                  : checkout.checkoutUrl) || undefined
+              }
               target="_blank"
               rel="noreferrer"
             >

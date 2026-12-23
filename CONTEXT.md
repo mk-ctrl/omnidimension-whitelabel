@@ -369,3 +369,13 @@ Carrier verification requirements and document submission need additional implem
 - Vite forwards /api to port 3000; no backend route contracts changed. Production hosting needs a same-origin proxy and SPA fallback.
 - Verified frontend TypeScript and production build, plus the backend suite (22 passing, 1 skipped standalone PostgreSQL test; 2 frontend API client tests passing). Localhost access from the sandbox could not reach separately started Vite/Fastify processes; full browser workflow verification remains outstanding.
 - Next milestone: voice and test-call controls, pagination, carrier-specific conditional fields, durable retries and uncertain-operation recovery, checkout return experience, and mock browser verification.
+
+### 2026-12-23 — Agent controls and mock browser verification
+
+**Author:** @mk-ctrl
+
+- Added voice catalog selection, speech-speed editing, explicit test-call dispatch with destination confirmation, and polling for call status and available transcripts. Carrier forms now expose documented string choices and input patterns and omit the server-owned redirect return URL.
+- Checkout displays the server-reported amount, currency, payment and fulfillment status and uses the latest available hosted URL.
+- Added in-session request fingerprinting to reuse idempotency keys after transport failures or uncertain operation responses, a live session generation check on refresh replay, and a synchronous duplicate-submission guard. Pending keys are kept in browser memory; persistent recovery and full operation tracking are still needed.
+- Verified frontend TypeScript, production build, and three frontend API tests including key reuse after a network failure. With the mock Fastify server and Vite proxy running locally, browser smoke testing confirmed signup, background provisioning, dashboard data, creation and retrieval of a demo agent with catalog voice, US inventory search, and carrier registration fields. No calls, purchases, or payments were performed.
+- Remaining work includes list pagination and campaign contact cursor navigation, richer carrier conditional rules and hosted verification configuration, checkout return and recovery across reload, and browser validation of all mutation workflows.

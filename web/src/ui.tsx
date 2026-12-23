@@ -1,4 +1,4 @@
-import { useState, type ReactNode, type FormEvent } from "react";
+import { useRef, useState, type ReactNode, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
 
@@ -124,19 +124,36 @@ export function Metric({
 export function useAction() {
   const client = useQueryClient();
   const [busy, setBusy] = useState(false);
+  const inFlight = useRef(false);
   const [error, setError] = useState<unknown>(null);
   const [message, setMessage] = useState("");
   async function run(fn: () => Promise<unknown>, success = "Changes saved.") {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setBusy(true);
     setError(null);
     setMessage("");
     try {
-      await fn();
+      const result = (await fn()) as
+        { status?: string; checkoutStatus?: string } | undefined;
       await client.invalidateQueries();
-      setMessage(success);
+      const state = result?.checkoutStatus ?? result?.status;
+      setMessage(
+        state &&
+          [
+            "pending",
+            "unknown",
+            "processing",
+            "creating",
+            "dispatching",
+          ].includes(state)
+          ? `Operation recorded (${state}). Check its status before starting another.`
+          : success,
+      );
     } catch (err) {
       setError(err);
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   }
