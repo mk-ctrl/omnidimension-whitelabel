@@ -4,6 +4,7 @@ import { agentDetailSchema, agentListSchema, agentMutationSchema, agentRequest, 
 import { mapOwnedNumber, mapVerification, numberAttachmentSchema, numberPurchaseSchema, numberSearchSchema, ownedNumbersSchema, verificationStatusSchema } from './number-contracts.js';
 import { campaignActionSchema, campaignContactsSchema, campaignCreateSchema, campaignDetailSchema, campaignListSchema, campaignProgressSchema, mapCampaign } from './campaign-contracts.js';
 import { mapUsage, usageSchema } from './usage-contracts.js';
+import { mapVerificationStep, mapVerificationStepResult, verificationRequirementsSchema, verificationStepResultSchema } from './verification-contracts.js';
 import type {
   AgentAccount,
   AgentDetail,
@@ -24,9 +25,12 @@ import type {
   TransferCreditsResult,
   TestCallResult,
   NumberPurchase,
+  NumberRegion,
   NumberPurchaseResult,
   NumberSearch,
   OwnedNumber,
+  VerificationStep,
+  VerificationStepResult,
 } from './types.js';
 
 const providerId = z.union([z.string().min(1), z.number().int()]).transform(String);
@@ -52,14 +56,15 @@ export class HttpOmniDimensionClient implements OmniDimensionClient {
   ) {}
 
   private async request<T>(path: string, method: string, body?: unknown, extraHeaders?: Record<string, string>): Promise<T> {
+    const multipart = body instanceof FormData;
     const res = await fetch(`${this.baseUrl}${path}`, {
       method,
       headers: {
         Authorization: `Bearer ${this.apiKey}`,
-        'Content-Type': 'application/json',
+        ...(multipart ? {} : { 'Content-Type': 'application/json' }),
         ...extraHeaders,
       },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+      body: multipart ? body : body !== undefined ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(30_000),
     });
 
@@ -240,6 +245,30 @@ export class HttpOmniDimensionClient implements OmniDimensionClient {
     return result.regions.map(mapVerification);
   }
 
+  async getVerificationRequirements(region: NumberRegion, carrier: string) {
+    const query = new URLSearchParams({ region, carrier });
+    const result = verificationRequirementsSchema.parse(await this.request(`/reseller/kyc/requirements?${query}`, 'GET'));
+    if (result.region !== region) throw new Error('Unexpected verification region');
+    return result.steps.map(mapVerificationStep);
+  }
+
+  async submitVerificationStep(account: AgentAccount, region: NumberRegion, carrier: string, step: string, fields: Record<string, string>) {
+    const result = verificationStepResultSchema.parse(await this.request(`/reseller/kyc/steps/${encodeURIComponent(step)}`, 'POST', {
+      ...fields, user_id: numericId(account.userId), region, carrier,
+    }));
+    return mapVerificationStepResult(result);
+  }
+
+  async uploadVerificationDocument(account: AgentAccount, region: NumberRegion, carrier: string, step: string, document: Blob, filename: string) {
+    const body = new FormData();
+    body.set('user_id', String(numericId(account.userId)));
+    body.set('region', region);
+    body.set('carrier', carrier);
+    body.set('document', document, filename);
+    const result = verificationStepResultSchema.parse(await this.request(`/reseller/kyc/steps/${encodeURIComponent(step)}`, 'POST', body));
+    return mapVerificationStepResult(result);
+  }
+
   async listCallHistory(account: AgentAccount, page: number, pageSize: number, agentId?: string) {
     const filter = agentId ? `&agentid=${numericId(agentId)}` : '';
     const result = callHistorySchema.parse(await this.request(
@@ -338,6 +367,7 @@ export class MockOmniDimensionClient implements OmniDimensionClient {
   private readonly numbers = new Map<string, { account: AgentAccount; number: OwnedNumber }>();
   private readonly numberOrders = new Map<string, NumberPurchaseResult>();
   private readonly campaigns = new Map<string, { account: AgentAccount; campaign: Campaign; contacts: CampaignContactResult[] }>();
+  private readonly verification = new Map<string, number>();
   private nextCampaignId = 1;
   private nextAgentId = 1;
   private nextNumberId = 1;
@@ -455,6 +485,9 @@ export class MockOmniDimensionClient implements OmniDimensionClient {
     const key = `${account.userId}:${idempotencyKey}`;
     const existing = this.numberOrders.get(key);
     if (existing) return existing;
+    if (purchase.carrier === 'carrier-2-new' && !(await this.getVerificationStatus(account)).some((status) => status.carrier === purchase.carrier && status.canPurchase)) {
+      throw new ProviderRequestError(409, 'Verification incomplete');
+    }
     const available = await this.searchPhoneNumbers(account, { ...purchase, page: 1, pageSize: 150 });
     if (!available.numbers.some((number) => number.phoneNumber === purchase.phoneNumber) ||
         [...this.numbers.values()].some((entry) => entry.number.phoneNumber === purchase.phoneNumber)) throw new ProviderRequestError(409, 'Number unavailable');
@@ -489,9 +522,41 @@ export class MockOmniDimensionClient implements OmniDimensionClient {
     this.numbers.delete(numberId);
   }
 
-  async getVerificationStatus(_account: AgentAccount) {
-    return ([['IN', 'carrier-1'], ['US', 'carrier-us']] as const).map(([region, carrier]) => ({ region, carrier, label: carrier,
-      required: true, canPurchase: true, status: 'completed', nextStep: null, reviewStatus: null }));
+  async getVerificationStatus(account: AgentAccount) {
+    const next = this.verification.get(account.userId) ?? 0;
+    const steps = await this.getVerificationRequirements('IN', 'carrier-2-new');
+    return [...([['IN', 'carrier-1'], ['US', 'carrier-us']] as const).map(([region, carrier]) => ({ region, carrier, label: carrier,
+      required: true, canPurchase: true, status: 'completed', nextStep: null, reviewStatus: null })),
+      { region: 'IN' as const, carrier: 'carrier-2-new', label: 'carrier-2-new', required: true, canPurchase: next >= steps.length,
+        status: next === 0 ? 'not_started' : next >= steps.length ? 'completed' : 'in_progress', nextStep: steps[next]?.step ?? null, reviewStatus: null }];
+  }
+
+  async getVerificationRequirements(region: NumberRegion, carrier: string): Promise<VerificationStep[]> {
+    const entry = (step: string, method: VerificationStep['method'], required: string[]): VerificationStep => ({ step, method, required, optional: [] });
+    if (region === 'IN' && carrier === 'carrier-2-new') return [entry('register', 'submit', ['name', 'email', 'phone', 'state', 'district', 'pincode']),
+      entry('verify-pan', 'submit', ['pan', 'pan_holder_name']), entry('upload-pan', 'upload', []), entry('verify-aadhaar', 'redirect', ['return_url']),
+      entry('aadhaar-status', 'submit', []), entry('upload-aadhaar', 'upload', []), entry('confirm', 'submit', [])];
+    if (region === 'IN' && carrier === 'carrier-1' || region === 'US' && carrier === 'carrier-us') return [];
+    throw new ProviderRequestError(404, 'Carrier not found');
+  }
+
+  private async advanceVerification(account: AgentAccount, region: NumberRegion, carrier: string, step: string): Promise<VerificationStepResult> {
+    const steps = await this.getVerificationRequirements(region, carrier);
+    const current = this.verification.get(account.userId) ?? 0;
+    if (steps[current]?.step !== step) throw new ProviderRequestError(409, 'Invalid verification step');
+    const next = current + 1;
+    this.verification.set(account.userId, next);
+    return { success: true, status: next === steps.length ? 'completed' : 'in_progress', nextStep: steps[next]?.step ?? null,
+      redirectUrl: step === 'verify-aadhaar' ? 'https://example.test/mock-verification' : null,
+      pollStep: step === 'verify-aadhaar' ? 'aadhaar-status' : null, preview: null };
+  }
+
+  async submitVerificationStep(account: AgentAccount, region: NumberRegion, carrier: string, step: string, _fields: Record<string, string>) {
+    return this.advanceVerification(account, region, carrier, step);
+  }
+
+  async uploadVerificationDocument(account: AgentAccount, region: NumberRegion, carrier: string, step: string, _document: Blob, _filename: string) {
+    return this.advanceVerification(account, region, carrier, step);
   }
 
   async listCallHistory(account: AgentAccount, page: number, pageSize: number, agentId?: string) {

@@ -127,6 +127,27 @@ export interface VerificationStatus {
   reviewStatus: string | null;
 }
 
+export interface VerificationStep {
+  step: string;
+  method: 'submit' | 'otp' | 'redirect' | 'upload';
+  required: string[];
+  optional: string[];
+  choices?: Record<string, unknown>;
+  patterns?: Record<string, unknown>;
+  requiredIf?: Record<string, unknown>;
+  cooldown?: number | boolean;
+  document?: Record<string, unknown>;
+}
+
+export interface VerificationStepResult {
+  success: boolean;
+  status: string;
+  nextStep: string | null;
+  redirectUrl: string | null;
+  pollStep: string | null;
+  preview: Record<string, unknown> | null;
+}
+
 export interface CallSummary {
   id: string;
   agentName: string;
@@ -220,6 +241,9 @@ export interface OmniDimensionClient {
   detachPhoneNumber(account: AgentAccount, numberId: string): Promise<void>;
   releasePhoneNumber(account: AgentAccount, numberId: string): Promise<void>;
   getVerificationStatus(account: AgentAccount): Promise<VerificationStatus[]>;
+  getVerificationRequirements(region: NumberRegion, carrier: string): Promise<VerificationStep[]>;
+  submitVerificationStep(account: AgentAccount, region: NumberRegion, carrier: string, step: string, fields: Record<string, string>): Promise<VerificationStepResult>;
+  uploadVerificationDocument(account: AgentAccount, region: NumberRegion, carrier: string, step: string, document: Blob, filename: string): Promise<VerificationStepResult>;
   listCallHistory(account: AgentAccount, page: number, pageSize: number, agentId?: string): Promise<{ calls: CallSummary[]; total: number }>;
   getCallHistoryDetail(account: AgentAccount, callId: string): Promise<CallDetail | null>;
   createCampaign(account: AgentAccount, input: CampaignInput): Promise<{ id: string; status: string }>;

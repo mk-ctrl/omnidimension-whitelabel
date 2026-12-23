@@ -71,12 +71,12 @@ R2/
 - **Provisioning reliability:** Signup atomically creates the organization, owner, and job, then returns `201` with `provisioning`. A background worker claims jobs using row locks, maintains a renewable lease and retries with backoff and jitter. `GET /orgs/:orgId/status` reports `provisioning`, `active`, or `provisioning_failed` for the provisioning lifecycle.
 - **Authentication and tenant access:** Signup requires an owner password and creates a session. Users log in with email and password, authenticate using bearer access tokens, rotate refresh tokens, and log out. Organization and billing endpoints enforce the authenticated organization. Owners can invite additional owners or editors with independent credentials; both roles share the same customer organization.
 - **Agent management:** Owners and editors of active organizations can create, list, view, update and delete voice agents and dispatch telephone test calls through Tringflow's authenticated API. The backend selects the matching child account, and the provider holds the agent configuration. PostgreSQL records test call reservations and dispatch outcomes.
-- **Phone numbers and call history:** Customers can discover carrier verification status, search and order numbers, attach/detach agents, release numbers, and retrieve scoped call history and transcripts. Provider purchase idempotency is supplemented by a durable local order record.
+- **Phone numbers and call history:** Customers can discover carrier verification status and requirements, submit verification steps and documents, search and order numbers, attach/detach agents, release numbers, and retrieve scoped call history and transcripts. Provider purchase idempotency is supplemented by a durable local order record.
 - **Billing reliability:** Minute/line purchases reserve a durable billing operation; line purchases serialize capacity reservations through a singleton PostgreSQL row. A confirmed provider result updates the ledger and organization atomically. Direct purchases are limited to simulated development/test environments.
 - **Verified payments:** USD checkout uses Stripe Checkout and INR uses Razorpay Standard Payment Links. Server-configured integer minor-unit prices determine the quote. Signed webhooks atomically record payment and queue fulfillment, which a separate PostgreSQL-backed worker processes. Gateway configuration and approved prices must be supplied before enabling checkout.
 - **Campaigns:** Active organizations can create draft outbound campaigns with contact variables, list and inspect campaigns, explicitly start, pause or resume them, and fetch live progress. Draft creation reserves a PostgreSQL idempotency key before contacting the provider.
 - **Usage and contact results:** Customers can read their provider-reported USD balance, usage minutes, call count and total spend for a selected period, as well as cursor-paginated campaign contact outcomes linked to scoped call history.
-- **Next:** Payment reconciliation/refunds and sandbox verification, campaign scheduling, carrier verification submission UI/API, frontend, live reseller integration, email verification and credential recovery, provisioning operations, and post-call usage reconciliation.
+- **Next:** Payment reconciliation/refunds and sandbox verification, campaign scheduling, agent voice catalog and knowledge base, frontend including carrier verification forms, live reseller integration, email verification and credential recovery, provisioning operations, and post-call usage reconciliation.
 
 ### Campaign API
 
@@ -161,6 +161,9 @@ All endpoints require an authenticated active organization. Number rentals are c
 | Method | Route | Purpose |
 | --- | --- | --- |
 | GET | `/numbers/verification` | Carrier discovery, verification status and whether purchasing is allowed. |
+| GET | `/numbers/verification/requirements?region=IN&carrier=carrier-2-new` | Read carrier-provided verification steps and field requirements. |
+| POST | `/numbers/verification/:step` | Submit a JSON step with `region`, `carrier`, and `fields` containing the values requested by the carrier. |
+| POST | `/numbers/verification/:step/document?region=IN&carrier=carrier-2-new` | Submit raw PDF, PNG or JPEG bytes with the corresponding `Content-Type` (up to 10 MiB). The backend forwards multipart data. |
 | GET | `/numbers/search?region=US&carrier=carrier-us` | Search the carrier's inventory; optional `pattern`, `page`, `pageSize`. |
 | GET | `/numbers` | List owned numbers with pagination. |
 | POST | `/numbers/purchase` | Buy `{region, carrier, phoneNumber}` with `Idempotency-Key`; replay the same key and payload after a timeout. |
@@ -182,6 +185,17 @@ Carrier verification requirements and document submission need additional implem
 - Record important design trade-offs and engineering concepts so the reasoning remains available to future contributors and for interview preparation.
 
 ## 6. Changelog
+
+### 2026-12-23 — Carrier verification steps and document relay
+
+**Author:** @mk-ctrl
+
+- Added dynamic carrier requirements, submission/OTP/redirect steps, and document uploads using the provider's published flow. The backend resolves the child user from the authenticated session, verifies submitted fields against the carrier's requirements, and leaves step ordering and conditional identity checks to the provider.
+- The frontend supplies a raw PDF, PNG or JPEG document. The backend validates the declared type, file signature and 10 MiB limit and forwards it as multipart data with the scoped user ID. Identity values, codes, document bytes and one-time redirect links are not written to PostgreSQL or application logs. Verification responses use `Cache-Control: no-store` and generic error reporting.
+- Redirect verification requires `KYC_RETURN_URL` to be a configured HTTPS page on Tringflow. The frontend opens the provider's short-lived link and polls the named step; the return page itself does not establish verification.
+- Mock mode simulates the new Indian carrier verification sequence per child account, without retaining submitted identity values or documents. Existing mock carrier workflows remain preverified. Real provider credentials, carrier-specific response variations, frontend form construction and end-to-end verification with authorized test identities remain outstanding.
+- TypeScript and targeted verification/number tests passed, including field injection rejection, invalid document rejection, safe redirect configuration, tenant isolation and multipart upload mapping.
+- Provider references: [carrier verification guide](https://docs.omnidim.io/docs/reseller/your-clients/verification), [requirements endpoint](https://docs.omnidim.io/docs/api-reference/reseller-verification/getResellerKycRequirements), [step submission](https://docs.omnidim.io/docs/api-reference/reseller-verification/submitResellerKycStep).
 
 ### 2026-12-23 — Customer usage and campaign contact results
 

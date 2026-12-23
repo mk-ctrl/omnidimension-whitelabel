@@ -15,6 +15,7 @@ import { registerCampaignRoutes } from './routes/campaigns.js';
 import { registerPaymentRoutes } from './routes/payments.js';
 import { BillingWorker } from './billing/worker.js';
 import { registerUsageRoutes } from './routes/usage.js';
+import { registerVerificationRoutes } from './routes/verification.js';
 
 export async function buildApp(overrides?: {
   config?: AppConfig;
@@ -37,6 +38,7 @@ export async function buildApp(overrides?: {
   registerPaymentRoutes(app, { db, config });
   registerAgentRoutes(app, { db, omni });
   registerNumberRoutes(app, { db, omni });
+  registerVerificationRoutes(app, { db, omni, config });
   registerCallRoutes(app, { db, omni });
   registerCampaignRoutes(app, { db, omni });
   registerUsageRoutes(app, { db, omni });

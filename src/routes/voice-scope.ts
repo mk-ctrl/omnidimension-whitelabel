@@ -24,7 +24,7 @@ export const paginationSchema = z.object({
   pageSize: z.coerce.number().int().min(1).max(150).default(30),
 });
 
-export function installVoiceScope(routes: FastifyInstance, db: DbClient) {
+export function installVoiceScope(routes: FastifyInstance, db: DbClient, sensitive = false) {
   routes.decorateRequest('agentAccount', null);
   routes.addHook('preHandler', authenticate(db));
   routes.addHook('preHandler', async (request, reply) => {
@@ -40,6 +40,15 @@ export function installVoiceScope(routes: FastifyInstance, db: DbClient) {
   });
 
   routes.setErrorHandler((error, request, reply) => {
+    if (sensitive) {
+      // Verification payloads and provider validation errors may include personal identifiers.
+      const status = error instanceof ProviderRequestError ? error.status : error instanceof Error && 'statusCode' in error && typeof error.statusCode === 'number' ? error.statusCode : 502;
+      if ([400, 401, 403, 404, 409, 413, 415, 422, 429].includes(status)) {
+        return reply.status(status).send({ error: 'Verification request was rejected' });
+      }
+      request.log.warn({ status }, 'Verification service operation failed');
+      return reply.status(502).send({ error: 'Verification service is temporarily unavailable' });
+    }
     if (error instanceof Error && 'statusCode' in error && typeof error.statusCode === 'number' && error.statusCode >= 400 && error.statusCode < 500) {
       return reply.status(error.statusCode).send({ error: 'Invalid request' });
     }

@@ -27,6 +27,7 @@ const envSchema = z.object({
   RAZORPAY_WEBHOOK_SECRET: z.string().optional(),
   BILLING_SUCCESS_URL: optionalUrl,
   BILLING_CANCEL_URL: optionalUrl,
+  KYC_RETURN_URL: optionalUrl,
 });
 
 export type AppConfig = z.infer<typeof envSchema>;
