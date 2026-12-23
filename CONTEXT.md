@@ -209,6 +209,13 @@ Carrier verification requirements and document submission need additional implem
 
 ## 6. Changelog
 
+### 2026-12-23 — Synchronize backend with the Tringflow repository
+
+**Author:** @mk-ctrl
+
+- Merged the organization repository's existing `main` history with the latest eight backend milestones and preserved its README.
+- Established [tringflow/omni-reseller-master-child](https://github.com/tringflow/omni-reseller-master-child) as the upstream for ongoing development on `main`. The backend code and tests are unchanged by the merge.
+
 ### 2026-12-23 — Production configuration and standalone PostgreSQL verification
 
 **Author:** @mk-ctrl
