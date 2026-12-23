@@ -49,6 +49,8 @@ export const agentDetailSchema = z.object({
   voice_external_id: optionalText,
   speech_speed: z.number().optional(),
   call_type: optionalText,
+  bot_call_type: optionalText,
+  attach_file_ids: z.union([z.array(id), z.literal(false), z.null()]).optional(),
 });
 
 export function mapAgentDetail(data: z.infer<typeof agentDetailSchema>): AgentDetail {
@@ -58,6 +60,7 @@ export function mapAgentDetail(data: z.infer<typeof agentDetailSchema>): AgentDe
       ? [{ title: 'Instructions', body: data.context, enabled: true }]
       : [];
 
+  const callType = data.bot_call_type || data.call_type;
   return {
     id: data.id,
     name: data.name,
@@ -68,7 +71,8 @@ export function mapAgentDetail(data: z.infer<typeof agentDetailSchema>): AgentDe
     voice: data.voice_provider && data.voice_external_id
       ? { provider: data.voice_provider, voiceId: data.voice_external_id, speechSpeed: data.speech_speed }
       : null,
-    callType: data.call_type === 'Incoming' ? 'incoming' : data.call_type === 'Outgoing' ? 'outgoing' : null,
+    callType: callType === 'Incoming' ? 'incoming' : callType === 'Outgoing' ? 'outgoing' : null,
+    knowledgeFileIds: data.attach_file_ids || [],
   };
 }
 

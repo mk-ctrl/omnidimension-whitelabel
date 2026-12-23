@@ -5,6 +5,7 @@ import { mapOwnedNumber, mapVerification, numberAttachmentSchema, numberPurchase
 import { campaignActionSchema, campaignContactsSchema, campaignCreateSchema, campaignDetailSchema, campaignListSchema, campaignProgressSchema, mapCampaign } from './campaign-contracts.js';
 import { mapUsage, usageSchema } from './usage-contracts.js';
 import { mapVerificationStep, mapVerificationStepResult, verificationRequirementsSchema, verificationStepResultSchema } from './verification-contracts.js';
+import { knowledgeActionSchema, knowledgeListSchema, knowledgeUploadSchema, mapKnowledgeFile, voiceCatalogSchema } from './knowledge-contracts.js';
 import type {
   AgentAccount,
   AgentDetail,
@@ -31,6 +32,7 @@ import type {
   OwnedNumber,
   VerificationStep,
   VerificationStepResult,
+  KnowledgeFile,
 } from './types.js';
 
 const providerId = z.union([z.string().min(1), z.number().int()]).transform(String);
@@ -357,6 +359,36 @@ export class HttpOmniDimensionClient implements OmniDimensionClient {
     if (result.organization_id !== account.organizationId) throw new Error('Unexpected usage organization');
     return mapUsage(result);
   }
+
+  async listCatalogVoices(page: number, pageSize: number, provider?: string) {
+    const query = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
+    if (provider) query.set('provider', provider);
+    const result = voiceCatalogSchema.parse(await this.request(`/providers/voices?${query}`, 'GET'));
+    return { voices: result.voices.map((voice) => ({ catalogId: voice.id ?? null, name: voice.name,
+      displayName: voice.display_name ?? voice.name, provider: voice.service, tags: voice.tags ?? [] })), total: result.total };
+  }
+
+  async listKnowledgeFiles(account: AgentAccount) {
+    const result = knowledgeListSchema.parse(await this.request(`/knowledge_base/list?user_id=${numericId(account.userId)}`, 'GET'));
+    if (result.files.some((file) => file.user_id !== account.userId || file.organization_id !== account.organizationId)) throw new Error('Unexpected knowledge file ownership');
+    return result.files.map(mapKnowledgeFile);
+  }
+
+  async uploadKnowledgeFile(account: AgentAccount, filename: string, content: Buffer) {
+    const { file } = knowledgeUploadSchema.parse(await this.request('/knowledge_base/create', 'POST', { user_id: numericId(account.userId),
+      filename, file: content.toString('base64') }));
+    if (file.user_id !== account.userId || file.organization_id !== account.organizationId) throw new Error('Unexpected knowledge file ownership');
+    return mapKnowledgeFile(file);
+  }
+
+  async changeKnowledgeAttachment(account: AgentAccount, agentId: string, fileId: string, action: 'attach' | 'detach', whenToUse?: string) {
+    knowledgeActionSchema.parse(await this.request(`/knowledge_base/${action}`, 'POST', { user_id: numericId(account.userId),
+      agent_id: numericId(agentId), file_ids: [numericId(fileId)], ...(action === 'attach' && whenToUse ? { when_to_use: whenToUse } : {}) }));
+  }
+
+  async deleteKnowledgeFile(account: AgentAccount, fileId: string) {
+    knowledgeActionSchema.parse(await this.request('/knowledge_base/delete', 'POST', { user_id: numericId(account.userId), file_id: numericId(fileId) }));
+  }
 }
 
 export class MockOmniDimensionClient implements OmniDimensionClient {
@@ -368,6 +400,8 @@ export class MockOmniDimensionClient implements OmniDimensionClient {
   private readonly numberOrders = new Map<string, NumberPurchaseResult>();
   private readonly campaigns = new Map<string, { account: AgentAccount; campaign: Campaign; contacts: CampaignContactResult[] }>();
   private readonly verification = new Map<string, number>();
+  private readonly knowledge = new Map<string, { account: AgentAccount; file: KnowledgeFile; agentIds: Set<string> }>();
+  private nextKnowledgeId = 1;
   private nextCampaignId = 1;
   private nextAgentId = 1;
   private nextNumberId = 1;
@@ -419,7 +453,7 @@ export class MockOmniDimensionClient implements OmniDimensionClient {
     const summary = { id: String(this.nextAgentId++), name: settings.name, status: 'Completed' };
     this.agents.set(summary.id, { account, detail: {
       ...summary, instructions: settings.instructions, welcomeMessage: settings.welcomeMessage ?? '',
-      languages: settings.languages ?? ['English'], voice: settings.voice ?? null, callType: settings.callType ?? 'outgoing',
+      languages: settings.languages ?? ['English'], voice: settings.voice ?? null, callType: settings.callType ?? 'outgoing', knowledgeFileIds: [],
     } });
     this.agentRequests.set(key, { fingerprint, result: summary });
     return summary;
@@ -433,7 +467,10 @@ export class MockOmniDimensionClient implements OmniDimensionClient {
   }
 
   async getAgent(account: AgentAccount, agentId: string): Promise<AgentDetail | null> {
-    return this.ownsAgent(account, agentId)?.detail ?? null;
+    const agent = this.ownsAgent(account, agentId);
+    if (!agent) return null;
+    const knowledgeFileIds = [...this.knowledge.values()].filter((entry) => this.ownedKnowledge(account, entry.file.id) && entry.agentIds.has(agentId)).map((entry) => entry.file.id);
+    return { ...agent.detail, knowledgeFileIds };
   }
 
   async updateAgent(account: AgentAccount, agentId: string, settings: Partial<AgentSettings>): Promise<AgentSummary> {
@@ -633,5 +670,39 @@ export class MockOmniDimensionClient implements OmniDimensionClient {
     return { dateFrom, dateTo, timezone: 'UTC', currency: 'USD', balanceUsd: null, calls: calls.length,
       voiceMinutes: calls.reduce((total, call) => total + (call.detail.durationSeconds ?? 0), 0) / 60,
       telephonyMinutes: null, totalSpendUsd: null };
+  }
+
+  async listCatalogVoices(page: number, pageSize: number, provider?: string) {
+    const voices = [{ catalogId: '1', name: 'mock-voice', displayName: 'Demo voice', provider: 'deepgram', tags: ['English'] }]
+      .filter((voice) => !provider || voice.provider === provider);
+    return { voices: voices.slice((page - 1) * pageSize, page * pageSize), total: voices.length };
+  }
+
+  private ownedKnowledge(account: AgentAccount, fileId: string) {
+    const entry = this.knowledge.get(fileId);
+    return entry?.account.userId === account.userId && entry.account.organizationId === account.organizationId ? entry : null;
+  }
+
+  async listKnowledgeFiles(account: AgentAccount) {
+    return [...this.knowledge.values()].filter((entry) => this.ownedKnowledge(account, entry.file.id)).map(({ file }) => ({ ...file }));
+  }
+
+  async uploadKnowledgeFile(account: AgentAccount, filename: string, content: Buffer) {
+    const id = String(this.nextKnowledgeId++);
+    const file = { id, name: filename, sizeBytes: content.length, mimeType: 'application/pdf', status: 'uploaded', uploadedAt: new Date().toISOString() };
+    this.knowledge.set(id, { account, file, agentIds: new Set() });
+    return file;
+  }
+
+  async changeKnowledgeAttachment(account: AgentAccount, agentId: string, fileId: string, action: 'attach' | 'detach', _whenToUse?: string) {
+    const entry = this.ownedKnowledge(account, fileId);
+    if (!entry || !this.ownsAgent(account, agentId)) throw new ProviderRequestError(404, 'File or agent not found');
+    if (action === 'attach') entry.agentIds.add(agentId);
+    else entry.agentIds.delete(agentId);
+  }
+
+  async deleteKnowledgeFile(account: AgentAccount, fileId: string) {
+    if (!this.ownedKnowledge(account, fileId)) throw new ProviderRequestError(404, 'Knowledge file not found');
+    this.knowledge.delete(fileId);
   }
 }

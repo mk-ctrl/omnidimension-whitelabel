@@ -71,12 +71,13 @@ R2/
 - **Provisioning reliability:** Signup atomically creates the organization, owner, and job, then returns `201` with `provisioning`. A background worker claims jobs using row locks, maintains a renewable lease and retries with backoff and jitter. `GET /orgs/:orgId/status` reports `provisioning`, `active`, or `provisioning_failed` for the provisioning lifecycle.
 - **Authentication and tenant access:** Signup requires an owner password and creates a session. Users log in with email and password, authenticate using bearer access tokens, rotate refresh tokens, and log out. Organization and billing endpoints enforce the authenticated organization. Owners can invite additional owners or editors with independent credentials; both roles share the same customer organization.
 - **Agent management:** Owners and editors of active organizations can create, list, view, update and delete voice agents and dispatch telephone test calls through Tringflow's authenticated API. The backend selects the matching child account, and the provider holds the agent configuration. PostgreSQL records test call reservations and dispatch outcomes.
+- **Agent knowledge and catalog:** Customers can browse the standard voice catalog, upload PDF knowledge files, list their library, attach and detach files from owned agents, and delete files. Agent details show attached file IDs. Document bytes and temporary provider download links are not persisted in Tringflow.
 - **Phone numbers and call history:** Customers can discover carrier verification status and requirements, submit verification steps and documents, search and order numbers, attach/detach agents, release numbers, and retrieve scoped call history and transcripts. Provider purchase idempotency is supplemented by a durable local order record.
 - **Billing reliability:** Minute/line purchases reserve a durable billing operation; line purchases serialize capacity reservations through a singleton PostgreSQL row. A confirmed provider result updates the ledger and organization atomically. Direct purchases are limited to simulated development/test environments.
 - **Verified payments:** USD checkout uses Stripe Checkout and INR uses Razorpay Standard Payment Links. Server-configured integer minor-unit prices determine the quote. Signed webhooks atomically record payment and queue fulfillment, which a separate PostgreSQL-backed worker processes. Gateway configuration and approved prices must be supplied before enabling checkout.
 - **Campaigns:** Active organizations can create draft outbound campaigns with contact variables, list and inspect campaigns, explicitly start, pause or resume them, and fetch live progress. Draft creation reserves a PostgreSQL idempotency key before contacting the provider.
 - **Usage and contact results:** Customers can read their provider-reported USD balance, usage minutes, call count and total spend for a selected period, as well as cursor-paginated campaign contact outcomes linked to scoped call history.
-- **Next:** Payment reconciliation/refunds and sandbox verification, campaign scheduling, agent voice catalog and knowledge base, frontend including carrier verification forms, live reseller integration, email verification and credential recovery, provisioning operations, and post-call usage reconciliation.
+- **Next:** Payment reconciliation/refunds and sandbox verification, campaign scheduling, frontend including carrier verification forms, live reseller integration, email verification and credential recovery, provisioning operations, and post-call usage reconciliation.
 
 ### Campaign API
 
@@ -135,6 +136,12 @@ Every route requires the access token of an owner or editor in an active organiz
 | POST | `/agents` | Create an agent with an `Idempotency-Key` header. |
 | GET | `/agents?page=1&pageSize=30` | List agents with pagination. |
 | GET | `/agents/:agentId` | Get agent settings and status. |
+| GET | `/catalog/voices` | Browse documented standard voice catalog entries with optional provider and pagination. |
+| GET | `/knowledge/files` | List the authenticated child's knowledge file metadata. |
+| POST | `/knowledge/files?filename=guide.pdf` | Upload raw PDF bytes with `Content-Type: application/pdf` and `Idempotency-Key`, up to 10 MiB. |
+| GET | `/knowledge/uploads/:uploadId` | Inspect a recorded upload attempt. |
+| POST | `/agents/:agentId/knowledge/:fileId` | Attach or detach an owned file using `{ "action": "attach" or "detach" }`; optional `whenToUse` on attach. |
+| DELETE | `/knowledge/files/:fileId` | Explicitly delete an owned file and its provider-side attachments. |
 | PATCH | `/agents/:agentId` | Update any supported settings; omitted fields are preserved. |
 | DELETE | `/agents/:agentId` | Delete an agent. |
 | POST | `/agents/:agentId/test-calls` | Dispatch a phone call with `phoneNumber` in international format and an `Idempotency-Key` header. Requires purchased lines and a positive local minute balance. |
@@ -185,6 +192,16 @@ Carrier verification requirements and document submission need additional implem
 - Record important design trade-offs and engineering concepts so the reasoning remains available to future contributors and for interview preparation.
 
 ## 6. Changelog
+
+### 2026-12-23 — Agent knowledge library and voice catalog
+
+**Author:** @mk-ctrl
+
+- Added authenticated standard voice catalog browsing with bounded pagination and provider filter. The catalog exposes the documented name, display name, service, catalog identifier and tags. Availability of specific catalog voices for a live child account still needs verification.
+- Added tenant-scoped PDF upload, listing, attachment, detachment and deletion. Provider file IDs and agent ownership are checked before mutations; agent details include provider-reported attached file IDs and support the documented `bot_call_type` field. Temporary storage download links are omitted.
+- Uploads store a payload fingerprint and durable unique organization/key reservation before sending Base64 document content to the provider. A duplicate key replays its result; an uncertain upload is not automatically reissued. Document content is not stored in the Tringflow database.
+- TypeScript and all 21 tests across 12 files passed, including concurrent upload replay, lost-response recovery, scope checks on files and agents, attachment state and provider payload mapping. The mock stores file metadata and attachment state without retaining document bytes. Live storage quotas, processing and voice catalog compatibility require a reseller account to confirm.
+- Provider references: [voice catalog](https://docs.omnidim.io/docs/api-reference/providers/listVoices), [knowledge upload](https://origin-docs.omnidim.io/docs/api-reference/knowledge-base/uploadKnowledgeBaseFile), [knowledge listing](https://origin-docs.omnidim.io/docs/api-reference/knowledge-base/listKnowledgeBaseFiles), [agent details](https://origin-docs.omnidim.io/docs/api-reference/agents/getAgent).
 
 ### 2026-12-23 — Carrier verification steps and document relay
 

@@ -48,6 +48,23 @@ export interface AgentVoice {
   speechSpeed?: number;
 }
 
+export interface CatalogVoice {
+  catalogId: string | null;
+  name: string;
+  displayName: string;
+  provider: string;
+  tags: string[];
+}
+
+export interface KnowledgeFile {
+  id: string;
+  name: string;
+  sizeBytes: number;
+  mimeType: string;
+  status: string;
+  uploadedAt: string | null;
+}
+
 export interface AgentSettings {
   name: string;
   instructions: AgentInstruction[];
@@ -69,6 +86,7 @@ export interface AgentDetail extends AgentSummary {
   languages: string[];
   voice: AgentVoice | null;
   callType: 'incoming' | 'outgoing' | null;
+  knowledgeFileIds: string[];
 }
 
 export interface TestCallResult {
@@ -253,4 +271,9 @@ export interface OmniDimensionClient {
   getCampaignProgress(account: AgentAccount, id: string): Promise<CampaignProgress>;
   listCampaignContacts(account: AgentAccount, id: string, pageSize: number, cursor?: string): Promise<{ contacts: CampaignContactResult[]; nextCursor: string | null }>;
   getOrganizationUsage(account: AgentAccount, period: UsagePeriod): Promise<OrganizationUsage>;
+  listCatalogVoices(page: number, pageSize: number, provider?: string): Promise<{ voices: CatalogVoice[]; total: number }>;
+  listKnowledgeFiles(account: AgentAccount): Promise<KnowledgeFile[]>;
+  uploadKnowledgeFile(account: AgentAccount, filename: string, content: Buffer): Promise<KnowledgeFile>;
+  changeKnowledgeAttachment(account: AgentAccount, agentId: string, fileId: string, action: 'attach' | 'detach', whenToUse?: string): Promise<void>;
+  deleteKnowledgeFile(account: AgentAccount, fileId: string): Promise<void>;
 }
