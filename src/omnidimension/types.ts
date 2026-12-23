@@ -143,6 +143,37 @@ export interface CallDetail extends CallSummary {
   sentiment: string | null;
 }
 
+export interface CampaignInput {
+  name: string;
+  agentId: string;
+  numberId: string;
+  concurrency: number;
+  contacts: { phoneNumber: string; variables: Record<string, string | number | boolean> }[];
+}
+
+export interface Campaign {
+  id: string;
+  name: string;
+  agentId: string;
+  status: string;
+  concurrency: number;
+  totalCalls: number;
+  completedCalls: number;
+}
+
+export type CampaignAction = 'start' | 'pause' | 'resume';
+
+export interface CampaignProgress {
+  status: string;
+  totalContacts: number;
+  queued: number;
+  inProgress: number;
+  completed: number;
+  failed: number;
+  busy: number;
+  noAnswer: number;
+}
+
 export interface OmniDimensionClient {
   findChildUserByEmail(email: string): Promise<CreateChildUserResult | null>;
   createChildUser(input: CreateChildUserInput): Promise<CreateChildUserResult>;
@@ -165,4 +196,9 @@ export interface OmniDimensionClient {
   getVerificationStatus(account: AgentAccount): Promise<VerificationStatus[]>;
   listCallHistory(account: AgentAccount, page: number, pageSize: number, agentId?: string): Promise<{ calls: CallSummary[]; total: number }>;
   getCallHistoryDetail(account: AgentAccount, callId: string): Promise<CallDetail | null>;
+  createCampaign(account: AgentAccount, input: CampaignInput): Promise<{ id: string; status: string }>;
+  listCampaigns(account: AgentAccount, page: number, pageSize: number): Promise<{ campaigns: Campaign[]; total: number }>;
+  getCampaign(account: AgentAccount, id: string): Promise<Campaign | null>;
+  changeCampaign(account: AgentAccount, id: string, action: CampaignAction): Promise<string>;
+  getCampaignProgress(account: AgentAccount, id: string): Promise<CampaignProgress>;
 }

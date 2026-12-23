@@ -2,12 +2,16 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { agentDetailSchema, agentListSchema, agentMutationSchema, agentRequest, callHistorySchema, callLogListSchema, dispatchSchema, mapAgentDetail, mapCallDetail, mapCallResult, mapCallSummary, numericId } from './agent-contracts.js';
 import { mapOwnedNumber, mapVerification, numberAttachmentSchema, numberPurchaseSchema, numberSearchSchema, ownedNumbersSchema, verificationStatusSchema } from './number-contracts.js';
+import { campaignActionSchema, campaignCreateSchema, campaignDetailSchema, campaignListSchema, campaignProgressSchema, mapCampaign } from './campaign-contracts.js';
 import type {
   AgentAccount,
   AgentDetail,
   AgentSettings,
   AgentSummary,
   CallDetail,
+  Campaign,
+  CampaignAction,
+  CampaignInput,
   CreateChildUserInput,
   CreateChildUserResult,
   OmniDimensionClient,
@@ -250,6 +254,55 @@ export class HttpOmniDimensionClient implements OmniDimensionClient {
       throw error;
     }
   }
+
+  async createCampaign(account: AgentAccount, input: CampaignInput) {
+    const result = campaignCreateSchema.parse(await this.request('/calls/bulk_call/create', 'POST', {
+      user_id: numericId(account.userId), name: input.name, bot_id: numericId(input.agentId), phone_number_id: input.numberId,
+      concurrent_call_limit: input.concurrency, save_as_draft: true,
+      contact_list: input.contacts.map((contact) => ({ ...contact.variables, phone_number: contact.phoneNumber })),
+    }));
+    if (result.current_status !== 'draft') throw new Error('Unexpected campaign creation status');
+    return { id: result.id, status: result.current_status };
+  }
+
+  async listCampaigns(account: AgentAccount, page: number, pageSize: number) {
+    const result = campaignListSchema.parse(await this.request(
+      `/calls/bulk_call?user_id=${numericId(account.userId)}&pageno=${page}&pagesize=${pageSize}`, 'GET',
+    ));
+    if (result.records.some((campaign) => campaign.user_id !== account.userId)) throw new Error('Unexpected campaign ownership');
+    return { campaigns: result.records.map(mapCampaign), total: result.total_records };
+  }
+
+  async getCampaign(account: AgentAccount, id: string) {
+    try {
+      const { details } = campaignDetailSchema.parse(await this.request(
+        `/calls/bulk_call/${numericId(id)}?user_id=${numericId(account.userId)}`, 'GET',
+      ));
+      return details.id === id && details.user_id === account.userId ? mapCampaign(details) : null;
+    } catch (error) {
+      if (error instanceof ProviderRequestError && error.status === 404) return null;
+      throw error;
+    }
+  }
+
+  async changeCampaign(account: AgentAccount, id: string, action: CampaignAction) {
+    const path = `/calls/bulk_call/${numericId(id)}`;
+    const user_id = numericId(account.userId);
+    const response = action === 'start'
+      ? await this.request(`${path}/start`, 'POST', { user_id })
+      : await this.request(path, 'PUT', { user_id, action });
+    return campaignActionSchema.parse(response).current_status;
+  }
+
+  async getCampaignProgress(account: AgentAccount, id: string) {
+    const result = campaignProgressSchema.parse(await this.request(
+      `/bulk-call/${numericId(id)}/live-status?user_id=${numericId(account.userId)}`, 'GET',
+    ));
+    if (result.bulk_call_id !== id) throw new Error('Unexpected campaign identifier');
+    const summary = result.summary;
+    return { status: result.campaign_status, totalContacts: summary.total_contacts, queued: summary.queued,
+      inProgress: summary.in_progress, completed: summary.completed, failed: summary.failed, busy: summary.busy, noAnswer: summary.no_answer };
+  }
 }
 
 export class MockOmniDimensionClient implements OmniDimensionClient {
@@ -259,6 +312,8 @@ export class MockOmniDimensionClient implements OmniDimensionClient {
   private readonly calls = new Map<string, { account: AgentAccount; agentId: string; result: TestCallResult; detail: CallDetail }>();
   private readonly numbers = new Map<string, { account: AgentAccount; number: OwnedNumber }>();
   private readonly numberOrders = new Map<string, NumberPurchaseResult>();
+  private readonly campaigns = new Map<string, { account: AgentAccount; campaign: Campaign }>();
+  private nextCampaignId = 1;
   private nextAgentId = 1;
   private nextNumberId = 1;
   private nextCallId = 1;
@@ -423,5 +478,47 @@ export class MockOmniDimensionClient implements OmniDimensionClient {
   async getCallHistoryDetail(account: AgentAccount, callId: string) {
     return [...this.calls.values()].find((call) => call.detail.id === callId && call.account.userId === account.userId
       && call.account.organizationId === account.organizationId)?.detail ?? null;
+  }
+
+  async createCampaign(account: AgentAccount, input: CampaignInput) {
+    if (!this.ownsAgent(account, input.agentId)) throw new ProviderRequestError(404, 'Agent not found');
+    const number = this.ownedPhoneNumber(account, input.numberId);
+    if (number.agentId && number.agentId !== input.agentId) throw new ProviderRequestError(409, 'Number is assigned to another agent');
+    const id = String(this.nextCampaignId++);
+    this.campaigns.set(id, { account, campaign: { id, name: input.name, agentId: input.agentId, status: 'draft',
+      concurrency: input.concurrency, totalCalls: input.contacts.length, completedCalls: 0 } });
+    return { id, status: 'draft' };
+  }
+
+  async listCampaigns(account: AgentAccount, page: number, pageSize: number) {
+    const campaigns = [...this.campaigns.values()].filter((entry) => entry.account.userId === account.userId &&
+      entry.account.organizationId === account.organizationId).map(({ campaign }) => ({ ...campaign }));
+    return { campaigns: campaigns.slice((page - 1) * pageSize, page * pageSize), total: campaigns.length };
+  }
+
+  private ownedCampaign(account: AgentAccount, id: string) {
+    const entry = this.campaigns.get(id);
+    return entry?.account.userId === account.userId && entry.account.organizationId === account.organizationId ? entry.campaign : null;
+  }
+
+  async getCampaign(account: AgentAccount, id: string) {
+    const campaign = this.ownedCampaign(account, id);
+    return campaign ? { ...campaign } : null;
+  }
+
+  async changeCampaign(account: AgentAccount, id: string, action: CampaignAction) {
+    const campaign = this.ownedCampaign(account, id);
+    if (!campaign) throw new ProviderRequestError(404, 'Campaign not found');
+    const expected = { start: 'draft', pause: 'in_progress', resume: 'paused' }[action];
+    if (campaign.status !== expected) throw new ProviderRequestError(409, 'Invalid campaign transition');
+    campaign.status = action === 'pause' ? 'paused' : 'in_progress';
+    return campaign.status;
+  }
+
+  async getCampaignProgress(account: AgentAccount, id: string) {
+    const campaign = this.ownedCampaign(account, id);
+    if (!campaign) throw new ProviderRequestError(404, 'Campaign not found');
+    return { status: campaign.status, totalContacts: campaign.totalCalls, queued: campaign.totalCalls,
+      inProgress: 0, completed: 0, failed: 0, busy: 0, noAnswer: 0 };
   }
 }

@@ -65,7 +65,21 @@ R2/
 - **Agent management:** Owners and editors of active organizations can create, list, view, update and delete voice agents and dispatch telephone test calls through Tringflow's authenticated API. The backend selects the matching child account, and the provider holds the agent configuration. PostgreSQL records test call reservations and dispatch outcomes.
 - **Phone numbers and call history:** Customers can discover carrier verification status, search and order numbers, attach/detach agents, release numbers, and retrieve scoped call history and transcripts. Provider purchase idempotency is supplemented by a durable local order record.
 - **Billing reliability:** Minute/line purchases reserve a durable billing operation; line purchases serialize capacity reservations through a singleton PostgreSQL row. A confirmed provider result updates the ledger and organization atomically. Direct purchases are available only in mock development/test environments until payment integration is configured.
-- **Next:** Campaigns, billing concurrency and verified payments, carrier verification submission UI/API, frontend, live reseller integration, email verification and credential recovery, provisioning operations, and post-call usage reconciliation.
+- **Campaigns:** Active organizations can create draft outbound campaigns with contact variables, list and inspect campaigns, explicitly start, pause or resume them, and fetch live progress. Draft creation reserves a PostgreSQL idempotency key before contacting the provider.
+- **Next:** Verified payments, campaign scheduling and per-contact results, carrier verification submission UI/API, frontend, live reseller integration, email verification and credential recovery, provisioning operations, and post-call usage reconciliation.
+
+### Campaign API
+
+All endpoints use the authenticated child account. Creating a campaign requires an `Idempotency-Key` and a body containing `name`, `agentId`, `numberId`, `concurrency`, and `contacts` (1–1,000 entries with `phoneNumber` and optional scalar `variables`). Creation always saves a draft. Starting or resuming requires sufficient purchased concurrency and a positive recorded minute balance.
+
+| Method | Route | Purpose |
+| --- | --- | --- |
+| POST | `/campaigns` | Create a draft and return its creation status and provider campaign ID. |
+| GET | `/campaigns/creations/:creationId` | Inspect a tenant's recorded creation attempt. |
+| GET | `/campaigns` | List campaigns with pagination. |
+| GET | `/campaigns/:campaignId` | Read a campaign's details. |
+| POST | `/campaigns/:campaignId/actions` | Explicitly start, pause or resume using an `action` field. |
+| GET | `/campaigns/:campaignId/progress` | Read aggregate campaign progress. |
 
 ### Authentication and team API
 
@@ -142,6 +156,16 @@ Carrier verification requirements and document submission need additional implem
 - Record important design trade-offs and engineering concepts so the reasoning remains available to future contributors and for interview preparation.
 
 ## 6. Changelog
+
+### 2026-12-23 — Draft campaigns and live progress
+
+**Author:** @mk-ctrl
+
+- Added scoped campaign creation, listing, details, start/pause/resume and aggregated progress to the HTTP and mock adapters, using the provider's documented bulk-call contracts. Draft creation checks agent and number ownership and never starts calls automatically.
+- A unique PostgreSQL reservation per organization and idempotency key stores the normalized request fingerprint; contact lists remain with the provider. Duplicate requests replay the original attempt, while a lost provider response is marked unknown and is deliberately not sent again. A crash leaving a pending reservation needs operational reconciliation before another campaign can be created safely.
+- Starting and resuming validate recorded minutes and purchased concurrency; the provider enforces actual runtime limits. Mock mode simulates state transitions without dialing.
+- TypeScript and two campaign tests passed, including concurrent creation, replay, tenant isolation, action transitions, lost response recovery, and HTTP draft/progress payload mapping. Scheduled campaigns, per-contact cursor results, additional campaign controls and live reseller verification remain outstanding.
+- Provider references: [campaign API guide](https://docs.omnidim.io/docs/bulk-calls/api), [campaign listing](https://origin-docs.omnidim.io/docs/api-reference/bulk-calls/fetchBulkCalls), [start draft](https://docs.omnidim.io/docs/api-reference/bulk-calls/startBulkCall), [live progress](https://docs.omnidim.io/docs/api-reference/realtime).
 
 ### 2026-12-23 — Atomic capacity reservations and billing operations
 
