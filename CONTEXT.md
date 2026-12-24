@@ -13,7 +13,7 @@
 ## 2. Tech Stack (Matched to `unified_platform`)
 - **Runtime:** Node `>=22.19`, TypeScript (ESM), `tsx`
 - **Backend:** `fastify` (v5), `pg` + `@electric-sql/pglite` (local/test Postgres), `zod`
-- **Frontend (planned):** `react` (19), `react-router`, `@tanstack/react-query`, `tailwindcss` (v4), `vite`
+- **Frontend:** `react` (19), `react-router`, `@tanstack/react-query`, `tailwindcss` (v4), `vite`
 - **Testing:** `vitest`
 - **OmniDimension:** HTTP requests using `fetch`, wrapped behind our own `OmniDimensionClient` adapter with a mock implementation for local development and testing.
 
@@ -93,7 +93,8 @@ R2/
 - **Deployment and database:** Production requires an explicit PostgreSQL connection and provider configuration. The standalone PostgreSQL 16 concurrency integration test is opt-in using `TRINGFLOW_TEST_DATABASE_URL` against a dedicated disposable database. Embedded PGlite remains available for local development and the default suite.
 - **Campaigns:** Active organizations can create draft outbound campaigns with contact variables, list and inspect campaigns, explicitly start, pause or resume them, and fetch live progress. Draft creation reserves a PostgreSQL idempotency key before contacting the provider.
 - **Usage and contact results:** Customers can read their provider-reported USD balance, usage minutes, call count and total spend for a selected period, as well as cursor-paginated campaign contact outcomes linked to scoped call history.
-- **Next:** Payment reconciliation/refunds and sandbox verification, campaign scheduling, frontend including carrier verification forms, live reseller integration, email verification and credential recovery, provisioning operations, and post-call usage reconciliation.
+- **Frontend:** The React workspace is integrated into `main`. Mock browser checks covered signup, provisioning, dashboard data, agent creation, number search, and carrier registration fields.
+- **Next:** Frontend pagination, checkout return and recovery across reloads, carrier-specific conditional fields, and browser tests for remaining mutations. Backend and deployment work includes payment reconciliation and refunds, campaign scheduling, live reseller and payment validation, account recovery, provisioning operations, and post-call usage reconciliation.
 
 ### Campaign API
 
@@ -208,6 +209,12 @@ Carrier verification requirements and document submission need additional implem
 - Record important design trade-offs and engineering concepts so the reasoning remains available to future contributors and for interview preparation.
 
 ## 6. Changelog
+
+### 2026-12-24 — Merge frontend workspace into main
+
+**Author:** @mk-ctrl
+
+- Integrated the React workspace and expanded agent controls from `feature/frontend` (`8066102`, `f1ffc88`). Updated the project status to reflect the frontend now on `main` and the remaining browser and live integration work.
 
 ### 2026-12-23 — Synchronize backend with the Tringflow repository
 
@@ -358,3 +365,24 @@ Carrier verification requirements and document submission need additional implem
 - Chose PostgreSQL for the job queue because enqueueing can be committed atomically with signup. Redis and BullMQ remain options as workload and queue requirements grow.
 - Verified TypeScript compilation and both integration tests, including rollback after a duplicate signup and retention of pending jobs after provider failure.
 - Remaining work includes background job claiming, lease expiration and renewal, retry scheduling, and remote account reconciliation. Provisioning currently executes synchronously during signup.
+
+### 2026-12-23 — Frontend workspace foundation
+
+**Author:** @mk-ctrl
+
+- Added React 19, TypeScript, Vite, Tailwind CSS v4, React Router, TanStack Query, and Lucide under web/. The authorized unified_platform reference uses a charcoal sidebar, indigo highlights, compact panels, and the TringFlow mark; the voice workspace follows that visual language.
+- Implemented login, signup, invitations, provisioning polling, logout, and bearer authentication with a shared token refresh. Sessions use per-tab session storage.
+- Added initial API-backed overview, agent lifecycle, phone inventory and assignment, carrier verification and document submission, campaigns and progress, usage, PDF library/attachments, call history and hosted checkout screens. No live calls, purchases, or payments were performed.
+- Vite forwards /api to port 3000; no backend route contracts changed. Production hosting needs a same-origin proxy and SPA fallback.
+- Verified frontend TypeScript and production build, plus the backend suite (22 passing, 1 skipped standalone PostgreSQL test; 2 frontend API client tests passing). Localhost access from the sandbox could not reach separately started Vite/Fastify processes; full browser workflow verification remains outstanding.
+- Next milestone: voice and test-call controls, pagination, carrier-specific conditional fields, durable retries and uncertain-operation recovery, checkout return experience, and mock browser verification.
+
+### 2026-12-23 — Agent controls and mock browser verification
+
+**Author:** @mk-ctrl
+
+- Added voice catalog selection, speech-speed editing, explicit test-call dispatch with destination confirmation, and polling for call status and available transcripts. Carrier forms now expose documented string choices and input patterns and omit the server-owned redirect return URL.
+- Checkout displays the server-reported amount, currency, payment and fulfillment status and uses the latest available hosted URL.
+- Added in-session request fingerprinting to reuse idempotency keys after transport failures or uncertain operation responses, a live session generation check on refresh replay, and a synchronous duplicate-submission guard. Pending keys are kept in browser memory; persistent recovery and full operation tracking are still needed.
+- Verified frontend TypeScript, production build, and three frontend API tests including key reuse after a network failure. With the mock Fastify server and Vite proxy running locally, browser smoke testing confirmed signup, background provisioning, dashboard data, creation and retrieval of a demo agent with catalog voice, US inventory search, and carrier registration fields. No calls, purchases, or payments were performed.
+- Remaining work includes list pagination and campaign contact cursor navigation, richer carrier conditional rules and hosted verification configuration, checkout return and recovery across reload, and browser validation of all mutation workflows.
