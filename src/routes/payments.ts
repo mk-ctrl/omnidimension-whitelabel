@@ -3,10 +3,10 @@ import { z } from 'zod';
 import { authenticate } from '../auth/sessions.js';
 import { BillingConflict } from '../billing/operations.js';
 import { gatewayLiveMode, parsePaymentEvent, verifyPaymentSignature } from '../billing/payment-provider.js';
-import { getPaymentCheckout, openCheckout, recordPaymentEvent } from '../billing/payments.js';
+import { getPaymentCheckout, listPaymentCheckouts, openCheckout, recordPaymentEvent } from '../billing/payments.js';
 import type { AppConfig } from '../config.js';
 import type { DbClient } from '../db/client.js';
-import { idempotencySchema } from './voice-scope.js';
+import { idempotencySchema, paginationSchema } from './voice-scope.js';
 
 const checkoutSchema = z.object({ kind: z.enum(['minutes', 'lines']), quantity: z.number().int().positive().max(1_000_000) }).strict();
 
@@ -26,10 +26,17 @@ export function registerPaymentRoutes(app: FastifyInstance, deps: { db: DbClient
     }
   });
 
+  app.get('/billing/checkouts', auth, async (request, reply) => {
+    const input = paginationSchema.safeParse(request.query);
+    if (!input.success) return reply.status(400).send({ error: 'Invalid pagination' });
+    reply.header('Cache-Control', 'no-store');
+    return listPaymentCheckouts(deps.db, request.auth!.orgId, input.data.page, input.data.pageSize);
+  });
+
   app.get<{ Params: { operationId: string } }>('/billing/checkouts/:operationId', auth, async (request, reply) => {
     const checkout = await getPaymentCheckout(deps.db, request.auth!.orgId, request.params.operationId);
     if (!checkout) return reply.status(404).send({ error: 'Checkout not found' });
-    return checkout;
+    return reply.header('Cache-Control', 'no-store').send(checkout);
   });
 
   app.register(async (routes) => {

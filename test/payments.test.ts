@@ -43,6 +43,10 @@ describe('Verified payment checkout and fulfillment', () => {
       expect(fetch).toHaveBeenCalledTimes(1);
       expect((await open(inr.accessToken, 'lines', 3, 'overbook')).statusCode).toBe(409);
       expect((await app.inject({ method: 'GET', url: `/billing/checkouts/${checkout.operationId}`, headers: headers(inr.accessToken, 'x') })).statusCode).toBe(404);
+      const checkoutHistory = (token: string, query = '') => app.inject({ method: 'GET', url: `/billing/checkouts${query}`, headers: headers(token, 'x') });
+      expect((await checkoutHistory(usd.accessToken, '?pageSize=1')).json()).toMatchObject({ checkouts: [{ operationId: checkout.operationId }], hasMore: false });
+      expect((await checkoutHistory(usd.accessToken, '?page=2&pageSize=1')).json()).toEqual({ checkouts: [], hasMore: false });
+      expect((await checkoutHistory(inr.accessToken)).json()).toEqual({ checkouts: [], hasMore: false });
       expect((await open(usd.accessToken, 'lines', 1, 'lines')).statusCode).toBe(409);
 
       const setLines = vi.spyOn(omni, 'setChildConcurrencyLimit');

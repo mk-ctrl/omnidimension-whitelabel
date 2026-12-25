@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { api, id, json, type Identity } from "./api";
 import {
@@ -45,6 +46,18 @@ const useAgents = () =>
   useData<{ agents: AgentSummary[]; total: number }>("/agents?pageSize=100");
 const useNumbers = () =>
   useData<{ numbers: OwnedNumber[] }>("/numbers?pageSize=100");
+const pageSize = 30;
+const pageQuery = (page: number) => `page=${page}&pageSize=${pageSize}`;
+function Pagination({ page, hasNext, change }: { page: number; hasNext: boolean; change: (page: number) => void }) {
+  if (page === 1 && !hasNext) return null;
+  return (
+    <nav aria-label="Pagination" className="flex items-center gap-2">
+      <button className="btn" disabled={page <= 1} onClick={() => change(page - 1)}>Previous</button>
+      <span>Page {page}</span>
+      <button className="btn" disabled={!hasNext} onClick={() => change(page + 1)}>Next</button>
+    </nav>
+  );
+}
 function AgentSelect({
   agents,
   name = "agentId",
@@ -139,7 +152,8 @@ export function Dashboard() {
   );
 }
 export function Agents() {
-  const list = useAgents(),
+  const [page, setPage] = useState(1);
+  const list = useData<{ agents: AgentSummary[]; total: number }>("/agents?" + pageQuery(page)),
     [selected, setSelected] = useState(""),
     detail = useData<AgentDetail>("/agents/" + id(selected), Boolean(selected));
   const action = useAction();
@@ -187,6 +201,7 @@ export function Agents() {
           </button>,
         ])}
       />
+      <Pagination page={page} hasNext={page * pageSize < (list.data?.total ?? 0)} change={setPage} />
       {showForm && (
         <>
           <QueryState query={detail} />
@@ -428,7 +443,9 @@ export function Agents() {
   );
 }
 export function Numbers() {
-  const list = useNumbers(),
+  const [page, setPage] = useState(1);
+  const [inventoryPage, setInventoryPage] = useState(1);
+  const list = useData<{ numbers: OwnedNumber[]; hasMore: boolean }>("/numbers?" + pageQuery(page)),
     agents = useAgents(),
     carrierList = useData<{ carriers: VerificationStatus[] }>(
       "/numbers/verification",
@@ -450,8 +467,8 @@ export function Numbers() {
         carrier: carrier.carrier,
       }).toString()
     : "";
-  const inventory = useData<{ numbers: AvailableNumber[] }>(
-    "/numbers/search?" + params,
+  const inventory = useData<{ numbers: AvailableNumber[]; total: number }>(
+    "/numbers/search?" + params + "&" + pageQuery(inventoryPage),
     Boolean(carrier && search && carrier.canPurchase),
   );
   const requirements = useData<{ steps: VerificationStep[] }>(
@@ -512,6 +529,7 @@ export function Numbers() {
           </div>,
         ])}
       />
+      <Pagination page={page} hasNext={Boolean(list.data?.hasMore)} change={setPage} />
       <h2 className="font-semibold">Carriers and verification</h2>
       <QueryState query={carrierList} />
       <div className="grid gap-3 sm:grid-cols-2">
@@ -521,6 +539,7 @@ export function Numbers() {
             className="panel text-left hover:border-indigo-400"
             onClick={() => {
               setCarrier(c);
+              setInventoryPage(1);
               setSearch(false);
               setStep(c.nextStep || "");
               setResult(null);
@@ -682,6 +701,7 @@ export function Numbers() {
       {search && (
         <>
           <QueryState query={inventory} />
+          <Pagination page={inventoryPage} hasNext={inventoryPage * pageSize < (inventory.data?.total ?? 0)} change={setInventoryPage} />
           <Table
             headers={["Phone number", "Monthly rental", "Validity", "Action"]}
             rows={(inventory.data?.numbers ?? []).map((n) => [
@@ -719,7 +739,9 @@ export function Numbers() {
   );
 }
 export function Campaigns() {
-  const list = useData<{ campaigns: Campaign[] }>("/campaigns"),
+  const [page, setPage] = useState(1);
+  const [contactCursors, setContactCursors] = useState<string[]>([]);
+  const list = useData<{ campaigns: Campaign[]; total: number }>("/campaigns?" + pageQuery(page)),
     agents = useAgents(),
     numbers = useNumbers(),
     action = useAction();
@@ -730,8 +752,9 @@ export function Campaigns() {
     !!selected,
     5000,
   );
-  const contacts = useData<{ contacts: CampaignContactResult[] }>(
-    "/campaigns/" + id(selected) + "/contacts",
+  const contactCursor = contactCursors.at(-1);
+  const contacts = useData<{ contacts: CampaignContactResult[]; nextCursor: string | null }>(
+    "/campaigns/" + id(selected) + "/contacts" + (contactCursor ? "?cursor=" + encodeURIComponent(contactCursor) : ""),
     !!selected,
     5000,
   );
@@ -754,7 +777,7 @@ export function Campaigns() {
           <Status value={c.status} />,
           c.completedCalls + " / " + c.totalCalls,
           <div className="flex gap-2">
-            <button className="btn" onClick={() => setSelected(c.id)}>
+            <button className="btn" onClick={() => { setSelected(c.id); setContactCursors([]); }}>
               Progress
             </button>
             {["draft", "in_progress", "paused"].includes(c.status) && (
@@ -850,6 +873,7 @@ export function Campaigns() {
           </Field>
         </Form>
       )}
+      <Pagination page={page} hasNext={page * pageSize < (list.data?.total ?? 0)} change={setPage} />
       {selected && (
         <>
           <QueryState query={progress} />
@@ -870,6 +894,10 @@ export function Campaigns() {
               c.durationSeconds ?? "—",
             ])}
           />
+          <Pagination page={contactCursors.length + 1} hasNext={Boolean(contacts.data?.nextCursor)} change={(nextPage) => {
+            if (nextPage <= contactCursors.length) setContactCursors(contactCursors.slice(0, nextPage - 1));
+            else if (contacts.data?.nextCursor) setContactCursors([...contactCursors, contacts.data.nextCursor]);
+          }} />
         </>
       )}
     </Page>
@@ -1017,7 +1045,20 @@ export function Knowledge() {
     </Page>
   );
 }
+type CheckoutSummary = {
+  operationId: string;
+  checkoutUrl: string | null;
+  checkoutStatus: string;
+  paymentStatus: string;
+  status: string;
+  amount: number;
+  currency: string;
+};
+
 export function Billing() {
+  const queryClient = useQueryClient();
+  const [transactionPage, setTransactionPage] = useState(1);
+  const [checkoutPage, setCheckoutPage] = useState(1);
   const summary = useData<Summary>("/billing/summary"),
     tx = useData<{
       transactions: {
@@ -1027,25 +1068,24 @@ export function Billing() {
         minutes: number | null;
         createdAt: string;
       }[];
-    }>("/billing/transactions"),
+      hasMore: boolean;
+    }>("/billing/transactions?" + pageQuery(transactionPage)),
     action = useAction();
-  const [checkout, setCheckout] = useState<{
-    operationId: string;
-    checkoutUrl: string | null;
-    checkoutStatus: string;
-  } | null>(null);
-  const status = useData<{
-    checkoutStatus: string;
-    paymentStatus: string;
-    status: string;
-    checkoutUrl: string | null;
-    amount: number;
-    currency: string;
-  }>(
-    "/billing/checkouts/" + id(checkout?.operationId || ""),
-    Boolean(checkout?.operationId),
+  const history = useData<{ checkouts: CheckoutSummary[]; hasMore: boolean }>("/billing/checkouts?" + pageQuery(checkoutPage));
+  const [checkout, setCheckout] = useState<CheckoutSummary | null>(null);
+  const currentCheckout = checkout ?? history.data?.checkouts[0];
+  const status = useData<CheckoutSummary>(
+    "/billing/checkouts/" + id(currentCheckout?.operationId || ""),
+    Boolean(currentCheckout?.operationId),
     3000,
   );
+  const fulfillment = status.data?.status;
+  const operationId = status.data?.operationId;
+  useEffect(() => {
+    if (fulfillment !== "completed" || !operationId) return;
+    void queryClient.invalidateQueries({ queryKey: ["/billing/summary"] });
+    void queryClient.invalidateQueries({ predicate: (query) => String(query.queryKey[0]).startsWith("/billing/transactions?") });
+  }, [fulfillment, operationId, queryClient]);
   return (
     <Page
       title="Billing"
@@ -1072,9 +1112,8 @@ export function Billing() {
         busy={action.busy}
         label="Create checkout"
         submit={(form) =>
-          void action.run(async () =>
-            setCheckout(
-              await api(
+          void action.run(async () => {
+            const created = await api<CheckoutSummary>(
                 "/billing/checkout",
                 json(
                   "POST",
@@ -1084,9 +1123,11 @@ export function Billing() {
                   },
                   key(),
                 ),
-              ),
-            ),
-          )
+            );
+            setCheckout(created);
+            setCheckoutPage(1);
+            return created;
+          })
         }
       >
         <Field label="Product">
@@ -1099,13 +1140,26 @@ export function Billing() {
           <input name="quantity" type="number" min="1" required />
         </Field>
       </Form>
-      {checkout && (
+      <QueryState query={history} />
+      {Boolean(history.data?.checkouts.length) && (
+        <Field label="Recent checkouts">
+          <select value={history.data?.checkouts.some((item) => item.operationId === currentCheckout?.operationId) ? currentCheckout?.operationId : ""}
+            onChange={(event) => setCheckout(history.data?.checkouts.find((item) => item.operationId === event.target.value) ?? null)}>
+            <option value="" disabled>Select checkout</option>
+            {history.data?.checkouts.map((item) => <option key={item.operationId} value={item.operationId}>
+              {item.currency} {format(item.amount)} · {item.operationId.slice(0, 8)}
+            </option>)}
+          </select>
+        </Field>
+      )}
+      <Pagination page={checkoutPage} hasNext={Boolean(history.data?.hasMore)} change={(page) => { setCheckout(null); setCheckoutPage(page); }} />
+      {currentCheckout && (
         <div className="panel space-y-3">
           <QueryState query={status} />
           <p>
-            Checkout: {status.data?.checkoutStatus || checkout.checkoutStatus}
+            Checkout: {status.data?.checkoutStatus || currentCheckout.checkoutStatus}
           </p>
-          <p>Payment: {status.data?.paymentStatus || "Pending"}</p>
+          <p>Payment: {status.data?.paymentStatus || currentCheckout.paymentStatus}</p>
           {status.data && (
             <>
               <p>
@@ -1114,14 +1168,10 @@ export function Billing() {
               <p>Fulfillment: {status.data.status}</p>
             </>
           )}
-          {(status.data ? status.data.checkoutUrl : checkout.checkoutUrl) && (
+          {status.data?.checkoutUrl && (
             <a
               className="btn primary"
-              href={
-                (status.data
-                  ? status.data.checkoutUrl
-                  : checkout.checkoutUrl) || undefined
-              }
+              href={status.data.checkoutUrl}
               target="_blank"
               rel="noreferrer"
             >
@@ -1141,11 +1191,13 @@ export function Billing() {
           format(t.minutes),
         ])}
       />
+      <Pagination page={transactionPage} hasNext={Boolean(tx.data?.hasMore)} change={setTransactionPage} />
     </Page>
   );
 }
 export function Calls() {
-  const calls = useData<{ calls: CallSummary[] }>("/calls"),
+  const [page, setPage] = useState(1);
+  const calls = useData<{ calls: CallSummary[]; total: number }>("/calls?" + pageQuery(page)),
     [selected, setSelected] = useState(""),
     detail = useData<CallDetail>("/calls/" + id(selected), !!selected);
   return (
@@ -1166,6 +1218,7 @@ export function Calls() {
           </button>,
         ])}
       />
+      <Pagination page={page} hasNext={page * pageSize < (calls.data?.total ?? 0)} change={setPage} />
       {selected && (
         <>
           <QueryState query={detail} />

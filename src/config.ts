@@ -34,6 +34,7 @@ export type AppConfig = z.infer<typeof envSchema>;
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const config = envSchema.parse(env);
+  if (env.OMNIDIMENSION_MOCK === 'false' && !config.OMNIDIMENSION_API_KEY?.trim()) throw new Error('Live OmniDimension mode requires OMNIDIMENSION_API_KEY');
   if (config.NODE_ENV === 'production' && !config.DATABASE_URL) throw new Error('Production requires DATABASE_URL');
   if (config.NODE_ENV === 'production' && !config.OMNIDIMENSION_MOCK && !config.OMNIDIMENSION_API_KEY) {
     throw new Error('Production requires OMNIDIMENSION_API_KEY or explicit mock mode');

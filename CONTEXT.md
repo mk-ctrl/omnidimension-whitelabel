@@ -210,6 +210,15 @@ Carrier verification requirements and document submission need additional implem
 
 ## 6. Changelog
 
+### 2026-12-25 — Local reseller trial preparation and checkout recovery
+
+**Author:** @mk-ctrl
+
+- Scoped the trial to the local API and frontend with manual invitation tokens. Documented separate mock and live database state, key configuration and the order of provider checks in `web/README.md`. Explicit live mode now rejects a missing API key.
+- Added an authenticated, paginated checkout history so Billing can recover the recorded checkout and fulfillment state after a return or reload. Billing updates the balance and transaction views after observed fulfillment. Hosted payment and live carrier redirect configuration still depend on their respective providers.
+- Added pagination to the main agent, number, campaign, call and billing lists, with cursor navigation for campaign contacts. Provider-specific carrier forms, advanced campaign scheduling and payment reconciliation still require further work.
+- Both TypeScript checks and the production web build passed. The default suite passed 26 tests, with the standalone PostgreSQL case skipped. Checkout recovery tests checked tenant isolation and pagination.
+
 ### 2026-12-24 — Merge frontend workspace into main
 
 **Author:** @mk-ctrl

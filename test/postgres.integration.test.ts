@@ -57,4 +57,8 @@ describe('Production configuration', () => {
     expect(() => loadConfig({ NODE_ENV: 'production', DATABASE_URL: 'postgresql://test' })).toThrow('OMNIDIMENSION_API_KEY');
     expect(loadConfig({ NODE_ENV: 'production', DATABASE_URL: 'postgresql://test', OMNIDIMENSION_MOCK: 'true' }).OMNIDIMENSION_MOCK).toBe(true);
   });
+  it('rejects explicit local live mode without a reseller key', () => {
+    expect(() => loadConfig({ NODE_ENV: 'development', OMNIDIMENSION_MOCK: 'false' })).toThrow('OMNIDIMENSION_API_KEY');
+    expect(loadConfig({ NODE_ENV: 'development', OMNIDIMENSION_MOCK: 'false', OMNIDIMENSION_API_KEY: 'test-placeholder' }).OMNIDIMENSION_MOCK).toBe(false);
+  });
 });

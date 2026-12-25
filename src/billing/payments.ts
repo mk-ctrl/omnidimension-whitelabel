@@ -36,6 +36,17 @@ export async function getPaymentCheckout(db: DbClient, orgId: string, operationI
   return checkout ? checkoutView(operation, checkout) : null;
 }
 
+export async function listPaymentCheckouts(db: DbClient, orgId: string, page: number, pageSize: number) {
+  const columns = operationColumns.split(', ').map((column) => `o.${column}`).join(', ');
+  const { rows } = await db.query<BillingOperation & Checkout>(
+    `SELECT ${columns}, c.provider, c.create_state, c.checkout_url, c.paid_at, c.expired_at
+     FROM billing_operations o JOIN payment_checkouts c ON c.operation_id = o.id
+     WHERE o.org_id = $1 ORDER BY o.created_at DESC, o.id DESC LIMIT $2 OFFSET $3`,
+    [orgId, pageSize + 1, (page - 1) * pageSize],
+  );
+  return { checkouts: rows.slice(0, pageSize).map((row) => checkoutView(row, row)), hasMore: rows.length > pageSize };
+}
+
 export async function openCheckout(deps: { db: DbClient; config: AppConfig }, input: {
   orgId: string; key: string; kind: BillingKind; quantity: number;
 }) {
