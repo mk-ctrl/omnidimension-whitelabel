@@ -210,6 +210,12 @@ Carrier verification requirements and document submission need additional implem
 
 ## 6. Changelog
 
+### 2026-12-27 — Portfolio README and mock demo walkthrough
+
+**Author:** @mk-ctrl
+
+- Replaced the placeholder root README with a project overview, engineering decisions, local mock setup, and verified versus pending integration work. Expanded the frontend guide with a simulated test-call walkthrough using the existing development billing endpoint.
+
 ### 2026-12-25 — Local reseller trial preparation and checkout recovery
 
 **Author:** @mk-ctrl

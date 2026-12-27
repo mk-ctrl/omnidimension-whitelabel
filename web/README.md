@@ -1,21 +1,39 @@
-# TringFlow voice workspace
+# Tringflow frontend
 
 ## Development
 
-Install dependencies with npm install. Run the API and frontend in separate terminals.
+Follow the [root setup](../README.md#run-locally-in-mock-mode) to install locked dependencies and copy `.env.example` to the root `.env`. Run the API and frontend in separate terminals from the repository root.
 
 PowerShell mock API (no live voice provider):
 
-    $env:OMNIDIMENSION_MOCK = 'true'
-    npm run dev:api
+    npm.cmd run dev:api
 
 Frontend:
 
-    npm run dev:web
+    npm.cmd run dev:web
 
-Open http://localhost:5173. Vite proxies /api to Fastify on port 3000. Create an account to exercise the mock provisioning flow.
+Open [http://localhost:5173](http://localhost:5173). Vite proxies `/api` to Fastify on port `3000`. On macOS and Linux, use `npm` in place of `npm.cmd`.
 
-Run npm run typecheck:web and npm run build:web to validate the frontend. Run npm test for the backend and API client test suite.
+## Mock demo walkthrough
+
+1. Sign up and wait for your organization to become active. The provisioning worker creates a simulated OmniDimension child account in the background.
+2. Open **Agents** and create a voice agent. Open **Numbers** to browse the mock US inventory and optionally assign a simulated number to the agent.
+3. To enable a simulated test call, add one mock line using the API from a third PowerShell terminal. Use the email and password from your demo signup. The request records a simulated allocation without opening hosted checkout.
+
+   ```powershell
+   $session = Invoke-RestMethod http://localhost:3000/auth/login -Method Post -ContentType 'application/json' -Body (@{
+     email = 'your-demo-email@example.test'
+     password = 'your-demo-password'
+   } | ConvertTo-Json)
+   Invoke-RestMethod http://localhost:3000/billing/lines -Method Post -ContentType 'application/json' -Headers @{
+     Authorization = "Bearer $($session.accessToken)"
+     'Idempotency-Key' = [guid]::NewGuid().ToString()
+   } -Body (@{ orgId = $session.orgId; lines = 1; amount = 1 } | ConvertTo-Json)
+   ```
+
+4. Refresh the workspace, open the agent, and use **Test call** with a demo number such as `+15550100199`. Open **Call history** to view the simulated transcript. No real call is placed in mock mode.
+
+Run `npm run typecheck:web` and `npm run build:web` to validate the frontend. Run `npm test` for the backend and API client test suite.
 
 ## Local 24-hour reseller trial
 
